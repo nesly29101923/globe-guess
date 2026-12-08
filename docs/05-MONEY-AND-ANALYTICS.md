@@ -27,8 +27,8 @@ more than any single ad, because a player who stays shows hundreds of ads and a 
 
 Use a mediation SDK (AppLovin MAX or AdMob mediation) behind `src/services/ads.ts`, with a fake provider in
 development that shows a 2-second placeholder so the flows can be tested. Handle the consent flows the stores
-and laws require: the tracking prompt on iOS (ask after the first session, not at launch), and a consent
-message for European players. The audience includes children's-age viewers in practice, so do not target the
+and laws require: the tracking prompt on iOS and a consent
+message for European players, both at first launch through MAX's consent flow. The audience includes children's-age viewers in practice, so do not target the
 game at children in the store listing and follow the ad SDK's age settings; keep it that way and note it in `HANDOFF.md`.
 
 ## Purchases

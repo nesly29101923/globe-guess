@@ -1,5 +1,5 @@
 // Consent flows. The real build replaces the in-game sheet with AppLovin MAX's consent flow (Google UMP for
-// European players) and the iOS tracking prompt; both are asked after the first session, never at launch.
+// European players) and the iOS tracking prompt; both are asked at first launch, while MAX starts.
 import { Platform } from 'react-native';
 import { getLocales } from 'expo-localization';
 import { ads } from '../services/ads';
@@ -21,19 +21,16 @@ export function needsConsentMessage(): boolean {
   }
 }
 
-/** Called at the start of a session: never in the first session. */
+/** Called at the start of every session, the first one included. */
 export function maybeAskConsent() {
   const g = useGame.getState();
   if (hasRealAds()) {
-    // AppLovin MAX shows Google's consent message (EEA/UK) and the iOS tracking prompt while it starts, so it starts
-    // only after the first session for players who would see one; everyone else gets ads from the first session.
-    const wouldAsk = needsConsentMessage() || Platform.OS === 'ios';
-    if (g.session.firstSession && g.save.prompts.tracking === 'never' && wouldAsk) return;
+    // AppLovin MAX shows Google's consent message (EEA/UK) and the iOS tracking prompt while it starts.
     if (g.save.prompts.tracking === 'never') applyConsent(true);
     else ads.init(true);
     return;
   }
-  if (g.session.firstSession || g.save.prompts.tracking !== 'never') {
+  if (g.save.prompts.tracking !== 'never') {
     ads.init(personalisedAds);
     return;
   }

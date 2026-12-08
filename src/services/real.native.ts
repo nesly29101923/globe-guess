@@ -58,7 +58,7 @@ class MaxProvider implements AdsProvider {
 
   init(_opts: { personalised: boolean }) {
     // MAX's Terms & Privacy Policy flow asks for consent where it is needed (Google UMP in the EEA/UK, the ATT prompt
-    // on iOS) during initialize; consent.ts decides when that happens (never in the first session).
+    // on iOS) during initialize; consent.ts starts it at app launch.
     if (!this.started) this.started = this.start();
     return this.started;
   }
