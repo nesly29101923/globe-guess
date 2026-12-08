@@ -7,6 +7,7 @@ import { ScreenHeader } from '../components/hud';
 import { Icon, type IconName } from '../components/Icon';
 import { SettingsPanel } from '../components/SettingsPanel';
 import { Deferred, PopIn, Press, T } from '../components/ui';
+import { KEYS } from '../config/keys';
 import { openPrivacyChoices } from '../game/consent';
 import { t } from '../i18n/strings';
 import { grantProduct } from '../logic/economy';
@@ -15,7 +16,7 @@ import { useGame } from '../store/store';
 import { layout, radius, shadow, type, type Palette } from '../theme';
 import { usePalette, useStyles } from '../theme/usePalette';
 
-const PRIVACY_URL = 'https://example.com/globeguess/privacy'; // placeholder: host docs/PRIVACY.md and put its URL here
+const PRIVACY_URL = KEYS.privacyPolicyUrl;
 
 export default function SettingsScreen() {
   const colors = usePalette();
