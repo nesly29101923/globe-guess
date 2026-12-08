@@ -1,14 +1,27 @@
 // Real SDKs behind the service interfaces. Installed only when keys exist (src/config/keys.ts).
 import { Platform } from 'react-native';
 import AppLovinMAX, { ConsentFlowUserGeography, InterstitialAd, RewardedAd, type AdInfo, type Configuration } from 'react-native-applovin-max';
-import Purchases from 'react-native-purchases';
+import {
+  ErrorCode,
+  fetchProducts,
+  finishTransaction,
+  getAvailablePurchases,
+  initConnection,
+  purchaseErrorListener,
+  purchaseUpdatedListener,
+  requestPurchase,
+  type Purchase,
+  type PurchaseError,
+} from 'expo-iap';
 import { PRODUCTS } from '../config/cosmetics';
 import { KEYS } from '../config/keys';
 import { restoreAudioSession } from '../feedback/sfx';
+import { grantProduct } from '../logic/economy';
+import { useGame } from '../store/store';
 import { setAdsProvider, type AdsProvider, type Placement } from './ads';
 import { getAnalytics, logEvent, setUserProperty } from '@react-native-firebase/analytics';
 import { analytics, setAnalyticsProvider, type AnalyticsProvider, type EventName, type Params } from './analytics';
-import { setPurchasesProvider, type PurchasesProvider } from './purchases';
+import { setPurchasesProvider, type PurchaseResult, type PurchasesProvider } from './purchases';
 
 const ios = Platform.OS === 'ios';
 
@@ -149,28 +162,95 @@ class FirebaseAnalyticsProvider implements AnalyticsProvider {
   }
 }
 
-class RevenueCatProvider implements PurchasesProvider {
-  constructor(private apiKey: string) {}
-  async init() {
-    Purchases.configure({ apiKey: this.apiKey });
+const isConsumable = (productId: string) => PRODUCTS.find((p) => p.id === productId)?.kind !== 'remove_ads';
+
+/** Google Play Billing and StoreKit directly (expo-iap). Same product IDs on both stores (src/config/cosmetics.ts). */
+class StorePurchases implements PurchasesProvider {
+  private ready: Promise<boolean> | null = null;
+  private pending = new Map<string, (r: PurchaseResult) => void>();
+
+  init() {
+    return this.connected().then(() => {});
   }
-  async products() {
-    const store = await Purchases.getProducts(PRODUCTS.map((p) => p.id));
-    return PRODUCTS.map((p) => ({ ...p, localizedPrice: store.find((s) => s.identifier === p.id)?.priceString ?? p.price }));
+
+  private connected() {
+    if (!this.ready) this.ready = this.connect();
+    return this.ready;
   }
-  async buy(productId: string) {
+
+  private async connect() {
     try {
-      const [product] = await Purchases.getProducts([productId]);
-      if (!product) return { ok: false, productId };
-      await Purchases.purchaseStoreProduct(product);
-      return { ok: true, productId };
-    } catch (e) {
-      return { ok: false, productId, cancelled: !!(e as { userCancelled?: boolean }).userCancelled };
+      await initConnection();
+    } catch {
+      this.ready = null; // store not reachable now: try again on the next call
+      return false;
+    }
+    purchaseUpdatedListener((purchase: Purchase) => {
+      const resolve = this.pending.get(purchase.productId);
+      if (resolve) {
+        // the shop grants from buy()'s result; finish once that has run, so a crash before it redelivers the purchase
+        this.pending.delete(purchase.productId);
+        resolve({ ok: true, productId: purchase.productId });
+        setTimeout(() => void this.finish(purchase), 0);
+        return;
+      }
+      // a purchase that finished while the game was closed (or interrupted): grant it now, then finish it
+      useGame.getState().update((s) => grantProduct(s, purchase.productId, useGame.getState().now()));
+      void this.finish(purchase);
+    });
+    purchaseErrorListener((error: PurchaseError) => {
+      const cancelled = error.code === ErrorCode.UserCancelled;
+      const ids = error.productId ? [error.productId] : [...this.pending.keys()];
+      for (const id of ids) {
+        this.pending.get(id)?.({ ok: false, productId: id, cancelled });
+        this.pending.delete(id);
+      }
+    });
+    return true;
+  }
+
+  private async finish(purchase: Purchase) {
+    try {
+      await finishTransaction({ purchase, isConsumable: isConsumable(purchase.productId) });
+    } catch {
+      /* the store redelivers unfinished purchases on the next start */
     }
   }
+
+  async products() {
+    const fallback = PRODUCTS.map((p) => ({ ...p, localizedPrice: p.price }));
+    if (!(await this.connected())) return fallback;
+    try {
+      const store = (await fetchProducts({ skus: PRODUCTS.map((p) => p.id), type: 'in-app' })) ?? [];
+      return PRODUCTS.map((p) => ({ ...p, localizedPrice: store.find((s) => s.id === p.id)?.displayPrice ?? p.price }));
+    } catch {
+      return fallback;
+    }
+  }
+
+  async buy(productId: string): Promise<PurchaseResult> {
+    if (!(await this.connected())) return { ok: false, productId };
+    if (this.pending.has(productId)) return { ok: false, productId };
+    return new Promise<PurchaseResult>((resolve) => {
+      this.pending.set(productId, resolve);
+      requestPurchase({ request: { apple: { sku: productId }, google: { skus: [productId] } }, type: 'in-app' }).catch(
+        (e: Partial<PurchaseError>) => {
+          if (!this.pending.has(productId)) return;
+          this.pending.delete(productId);
+          resolve({ ok: false, productId, cancelled: e?.code === ErrorCode.UserCancelled });
+        },
+      );
+    });
+  }
+
   async restore() {
-    const info = await Purchases.restorePurchases();
-    return (info.allPurchasedProductIdentifiers ?? []).filter((id) => id === 'remove_ads');
+    if (!(await this.connected())) return [];
+    try {
+      const owned = (await getAvailablePurchases()) ?? [];
+      return [...new Set(owned.map((p) => p.productId))].filter((id) => id === 'remove_ads');
+    } catch {
+      return [];
+    }
   }
 }
 
@@ -190,8 +270,7 @@ export function installRealProviders() {
     setAdsProvider(new MaxProvider(rewardedId, interstitialId));
     realAds = true;
   }
-  const rc = ios ? KEYS.revenueCat.ios : KEYS.revenueCat.android;
-  if (rc) setPurchasesProvider(new RevenueCatProvider(rc));
+  setPurchasesProvider(new StorePurchases());
 }
 
 /** True when MAX serves the ads: its own consent flow replaces the in-game sheet. */

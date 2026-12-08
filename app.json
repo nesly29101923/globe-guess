@@ -532,6 +532,7 @@
           ]
         }
       ],
+      "expo-iap",
       "@react-native-firebase/app",
       [
         "expo-build-properties",

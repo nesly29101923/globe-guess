@@ -1,4 +1,4 @@
-// Purchases behind one interface (RevenueCat in production). The fake grants after a short delay.
+// Purchases behind one interface (Google Play Billing and StoreKit through expo-iap in production). The fake grants after a short delay.
 import { PRODUCTS, type Product } from '../config/cosmetics';
 import { analytics } from './analytics';
 

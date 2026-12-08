@@ -8,6 +8,5 @@ export const KEYS = {
     interstitialAndroid: '49a3f4bf06f45662',
     interstitialIos: 'df5c6ee15a3a8f6a',
   },
-  revenueCat: { android: '', ios: '' },
   privacyPolicyUrl: 'https://candygaming.xyz/privacy-policy.html#article08-1l',
 };
