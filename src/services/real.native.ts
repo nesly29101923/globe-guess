@@ -12,6 +12,7 @@ import {
   purchaseUpdatedListener,
   requestPurchase,
   type Purchase,
+  type ExpoPurchaseError,
   type PurchaseError,
 } from 'expo-iap';
 import { PRODUCTS } from '../config/cosmetics';
@@ -198,7 +199,7 @@ class StorePurchases implements PurchasesProvider {
       useGame.getState().update((s) => grantProduct(s, purchase.productId, useGame.getState().now()));
       void this.finish(purchase);
     });
-    purchaseErrorListener((error: PurchaseError) => {
+    purchaseErrorListener((error: ExpoPurchaseError) => {
       const cancelled = error.code === ErrorCode.UserCancelled;
       const ids = error.productId ? [error.productId] : [...this.pending.keys()];
       for (const id of ids) {
