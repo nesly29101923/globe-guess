@@ -476,10 +476,12 @@
             "SKAdNetworkIdentifier": "zq492l623r.skadnetwork"
           }
         ]
-      }
+      },
+      "googleServicesFile": "./GoogleService-Info.plist"
     },
     "android": {
       "package": "com.trendforge.globeguess",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#C2DEF5",
@@ -528,6 +530,15 @@
           "networks": [
             "google"
           ]
+        }
+      ],
+      "@react-native-firebase/app",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "useFrameworks": "static"
+          }
         }
       ],
       [

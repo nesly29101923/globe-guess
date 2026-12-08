@@ -6,7 +6,8 @@ import { PRODUCTS } from '../config/cosmetics';
 import { KEYS } from '../config/keys';
 import { restoreAudioSession } from '../feedback/sfx';
 import { setAdsProvider, type AdsProvider, type Placement } from './ads';
-import { analytics } from './analytics';
+import { getAnalytics, logEvent, setUserProperty } from '@react-native-firebase/analytics';
+import { analytics, setAnalyticsProvider, type AnalyticsProvider, type EventName, type Params } from './analytics';
 import { setPurchasesProvider, type PurchasesProvider } from './purchases';
 
 const ios = Platform.OS === 'ios';
@@ -121,6 +122,33 @@ class MaxProvider implements AdsProvider {
   }
 }
 
+/** GA4 takes numbers and strings only: booleans become 1/0, empty values are dropped. */
+function gaParams(params?: Params) {
+  const out: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(params ?? {})) {
+    if (v === null || v === undefined) continue;
+    out[k] = typeof v === 'boolean' ? (v ? 1 : 0) : typeof v === 'string' ? v.slice(0, 100) : v;
+  }
+  return out;
+}
+
+class FirebaseAnalyticsProvider implements AnalyticsProvider {
+  private fa = getAnalytics();
+  log(name: EventName, params?: Params) {
+    const p = gaParams(params);
+    void logEvent(this.fa, name, p);
+    // GA4's standard names next to the game's own, so the built-in reports fill in
+    if (name === 'round_start') void logEvent(this.fa, 'level_start', { level_name: String(params?.level ?? params?.mode ?? '') });
+    if (name === 'round_end') {
+      void logEvent(this.fa, 'level_end', { level_name: String(params?.level ?? params?.mode ?? ''), success: Number(params?.stars ?? 0) > 0 ? 1 : 0 });
+    }
+    if (name === 'tutorial_round_end') void logEvent(this.fa, 'tutorial_complete', {});
+  }
+  setUserProperty(name: string, value: string) {
+    void setUserProperty(this.fa, name, value);
+  }
+}
+
 class RevenueCatProvider implements PurchasesProvider {
   constructor(private apiKey: string) {}
   async init() {
@@ -149,6 +177,12 @@ class RevenueCatProvider implements PurchasesProvider {
 let realAds = false;
 
 export function installRealProviders() {
+  // Firebase reads google-services.json / GoogleService-Info.plist from the native build
+  try {
+    setAnalyticsProvider(new FirebaseAnalyticsProvider());
+  } catch {
+    /* no Firebase config in this build: the fake stays */
+  }
   const m = KEYS.max;
   const rewardedId = ios ? m.rewardedIos : m.rewardedAndroid;
   const interstitialId = ios ? m.interstitialIos : m.interstitialAndroid;

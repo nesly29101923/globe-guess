@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "539539634594",
+    "project_id": "globe-guess-81cf0",
+    "storage_bucket": "globe-guess-81cf0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:539539634594:android:deb52a59ec1ea09e0bdafb",
+        "android_client_info": {
+          "package_name": "com.trendforge.globeguess"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDjOrX8c7KTAVdFuMjKWybWA5w8P1A3oDY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
