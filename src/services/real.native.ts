@@ -1,5 +1,6 @@
 // Real SDKs behind the service interfaces. Installed only when keys exist (src/config/keys.ts).
 import { Platform } from 'react-native';
+import { getAnalytics, logEvent, setUserProperty } from '@react-native-firebase/analytics';
 import AppLovinMAX, { ConsentFlowUserGeography, InterstitialAd, RewardedAd, type AdInfo, type Configuration } from 'react-native-applovin-max';
 import {
   ErrorCode,
@@ -19,7 +20,6 @@ import { restoreAudioSession } from '../feedback/sfx';
 import { grantProduct } from '../logic/economy';
 import { useGame } from '../store/store';
 import { setAdsProvider, type AdsProvider, type Placement } from './ads';
-import { getAnalytics, logEvent, setUserProperty } from '@react-native-firebase/analytics';
 import { analytics, setAnalyticsProvider, type AnalyticsProvider, type EventName, type Params } from './analytics';
 import { setPurchasesProvider, type PurchaseResult, type PurchasesProvider } from './purchases';
 
