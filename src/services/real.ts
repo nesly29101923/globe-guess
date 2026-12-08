@@ -1,6 +1,8 @@
 // Web / tests: no native SDKs; the fake services stay in place.
 export function installRealProviders() {}
-export async function gatherAdConsent(): Promise<boolean | null> {
-  return null;
+export function hasRealAds() {
+  return false;
 }
-export async function requestTracking(): Promise<void> {}
+export async function showPrivacyChoices(): Promise<boolean> {
+  return false;
+}

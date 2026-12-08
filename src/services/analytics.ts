@@ -3,7 +3,8 @@ export type EventName =
   | 'first_open' | 'tutorial_round_start' | 'tutorial_round_end' | 'round_start' | 'round_end'
   | 'question_answered' | 'level_up' | 'daily_challenge_end' | 'streak_updated' | 'mission_completed'
   | 'daily_reward_claimed' | 'coins_earned' | 'coins_spent' | 'ad_offer_shown' | 'ad_started' | 'ad_completed'
-  | 'shop_opened' | 'purchase_started' | 'purchase_completed' | 'share_tapped' | 'notification_permission';
+  | 'shop_opened' | 'purchase_started' | 'purchase_completed' | 'share_tapped' | 'notification_permission'
+  | 'ad_impression';
 
 export type Params = Record<string, string | number | boolean | null | undefined>;
 

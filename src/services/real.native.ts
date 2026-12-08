@@ -1,66 +1,122 @@
 // Real SDKs behind the service interfaces. Installed only when keys exist (src/config/keys.ts).
 import { Platform } from 'react-native';
-import mobileAds, { AdEventType, AdsConsent, InterstitialAd, RewardedAd, RewardedAdEventType, TestIds } from 'react-native-google-mobile-ads';
+import AppLovinMAX, { ConsentFlowUserGeography, InterstitialAd, RewardedAd, type AdInfo, type Configuration } from 'react-native-applovin-max';
 import Purchases from 'react-native-purchases';
-import { requestTrackingPermissionsAsync } from 'expo-tracking-transparency';
 import { PRODUCTS } from '../config/cosmetics';
 import { KEYS } from '../config/keys';
 import { restoreAudioSession } from '../feedback/sfx';
 import { setAdsProvider, type AdsProvider, type Placement } from './ads';
+import { analytics } from './analytics';
 import { setPurchasesProvider, type PurchasesProvider } from './purchases';
 
 const ios = Platform.OS === 'ios';
 
-class AdMobProvider implements AdsProvider {
-  private rewarded: RewardedAd;
-  private interstitial: InterstitialAd;
+let maxConfig: Configuration | null = null;
+
+/** Ad revenue per impression, as Firebase's standard ad_impression event. */
+function logRevenue(format: 'Rewarded' | 'Interstitial', info: AdInfo) {
+  analytics.log('ad_impression', {
+    ad_platform: 'AppLovin',
+    ad_source: info.networkName,
+    ad_format: format,
+    ad_unit_name: info.adUnitId,
+    value: info.revenue,
+    currency: 'USD',
+  });
+}
+
+/** Reload after a failed load with backoff (2 s … 64 s), the way AppLovin recommends. */
+function retryLater(attempt: number, load: () => void) {
+  setTimeout(load, Math.pow(2, Math.min(6, attempt)) * 1000);
+}
+
+class MaxProvider implements AdsProvider {
   private rewardedLoaded = false;
   private interstitialLoaded = false;
-  private personalised = false;
-  constructor(rewardedId: string, interstitialId: string) {
-    this.rewarded = RewardedAd.createForAdRequest(rewardedId);
-    this.interstitial = InterstitialAd.createForAdRequest(interstitialId);
-    this.rewarded.addAdEventListener(RewardedAdEventType.LOADED, () => (this.rewardedLoaded = true));
-    this.interstitial.addAdEventListener(AdEventType.LOADED, () => (this.interstitialLoaded = true));
+  private rewardedRetry = 0;
+  private interstitialRetry = 0;
+  private started: Promise<void> | null = null;
+  // listeners are registered once; the open ad's show call sets its close callback here
+  private onRewardedClose: (() => void) | null = null;
+  private onInterstitialClose: (() => void) | null = null;
+  private earned = false;
+  constructor(private rewardedId: string, private interstitialId: string) {}
+
+  init(_opts: { personalised: boolean }) {
+    // MAX's Terms & Privacy Policy flow asks for consent where it is needed (Google UMP in the EEA/UK, the ATT prompt
+    // on iOS) during initialize; consent.ts decides when that happens (never in the first session).
+    if (!this.started) this.started = this.start();
+    return this.started;
   }
-  async init(opts: { personalised: boolean }) {
-    this.personalised = opts.personalised;
-    await mobileAds().setRequestConfiguration({ tagForChildDirectedTreatment: false, tagForUnderAgeOfConsent: false });
-    await mobileAds().initialize();
-    this.rewarded.load();
-    this.interstitial.load();
+
+  private async start() {
+    AppLovinMAX.setTermsAndPrivacyPolicyFlowEnabled(true);
+    AppLovinMAX.setPrivacyPolicyUrl(KEYS.privacyPolicyUrl);
+    try {
+      maxConfig = await AppLovinMAX.initialize(KEYS.max.sdkKey);
+    } catch {
+      this.started = null; // try again on the next init
+      return;
+    }
+
+    RewardedAd.addAdLoadedEventListener(() => {
+      this.rewardedLoaded = true;
+      this.rewardedRetry = 0;
+    });
+    RewardedAd.addAdLoadFailedEventListener(() => {
+      this.rewardedLoaded = false;
+      retryLater(++this.rewardedRetry, () => RewardedAd.loadAd(this.rewardedId));
+    });
+    RewardedAd.addAdReceivedRewardEventListener(() => (this.earned = true));
+    RewardedAd.addAdHiddenEventListener(() => this.onRewardedClose?.());
+    RewardedAd.addAdFailedToDisplayEventListener(() => this.onRewardedClose?.());
+    RewardedAd.addAdRevenuePaidListener((info: AdInfo) => logRevenue('Rewarded', info));
+
+    InterstitialAd.addAdLoadedEventListener(() => {
+      this.interstitialLoaded = true;
+      this.interstitialRetry = 0;
+    });
+    InterstitialAd.addAdLoadFailedEventListener(() => {
+      this.interstitialLoaded = false;
+      retryLater(++this.interstitialRetry, () => InterstitialAd.loadAd(this.interstitialId));
+    });
+    InterstitialAd.addAdHiddenEventListener(() => this.onInterstitialClose?.());
+    InterstitialAd.addAdFailedToDisplayEventListener(() => this.onInterstitialClose?.());
+    InterstitialAd.addAdRevenuePaidListener((info: AdInfo) => logRevenue('Interstitial', info));
+
+    RewardedAd.loadAd(this.rewardedId);
+    InterstitialAd.loadAd(this.interstitialId);
   }
+
   rewardedReady() {
     return this.rewardedLoaded;
   }
-  showRewarded(_p: Placement) {
+  showRewarded(p: Placement) {
     return new Promise<boolean>((resolve) => {
       if (!this.rewardedLoaded) return resolve(false);
-      let earned = false;
-      const offEarn = this.rewarded.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => (earned = true));
-      const offClose = this.rewarded.addAdEventListener(AdEventType.CLOSED, () => {
-        offEarn();
-        offClose();
+      this.earned = false;
+      this.onRewardedClose = () => {
+        this.onRewardedClose = null;
         this.rewardedLoaded = false;
-        this.rewarded.load();
+        RewardedAd.loadAd(this.rewardedId);
         // The ads SDK switches the audio session for video ads; put ours back so the player's music keeps mixing.
         void restoreAudioSession();
-        resolve(earned);
-      });
-      this.rewarded.show().catch(() => resolve(false));
+        resolve(this.earned);
+      };
+      RewardedAd.showAd(this.rewardedId, p);
     });
   }
-  showInterstitial(_p: Placement) {
+  showInterstitial(p: Placement) {
     return new Promise<void>((resolve) => {
       if (!this.interstitialLoaded) return resolve();
-      const off = this.interstitial.addAdEventListener(AdEventType.CLOSED, () => {
-        off();
+      this.onInterstitialClose = () => {
+        this.onInterstitialClose = null;
         this.interstitialLoaded = false;
-        this.interstitial.load();
+        InterstitialAd.loadAd(this.interstitialId);
         void restoreAudioSession();
         resolve();
-      });
-      this.interstitial.show().catch(() => resolve());
+      };
+      InterstitialAd.showAd(this.interstitialId, p);
     });
   }
 }
@@ -90,32 +146,32 @@ class RevenueCatProvider implements PurchasesProvider {
   }
 }
 
+let realAds = false;
+
 export function installRealProviders() {
-  const a = KEYS.admob;
-  const rewardedId = ios ? a.rewardedIos : a.rewardedAndroid;
-  const interstitialId = ios ? a.interstitialIos : a.interstitialAndroid;
-  if (rewardedId && interstitialId) setAdsProvider(new AdMobProvider(rewardedId, interstitialId));
-  else if (a.useTestAds) setAdsProvider(new AdMobProvider(TestIds.REWARDED, TestIds.INTERSTITIAL));
+  const m = KEYS.max;
+  const rewardedId = ios ? m.rewardedIos : m.rewardedAndroid;
+  const interstitialId = ios ? m.interstitialIos : m.interstitialAndroid;
+  if (m.sdkKey && rewardedId && interstitialId) {
+    setAdsProvider(new MaxProvider(rewardedId, interstitialId));
+    realAds = true;
+  }
   const rc = ios ? KEYS.revenueCat.ios : KEYS.revenueCat.android;
   if (rc) setPurchasesProvider(new RevenueCatProvider(rc));
 }
 
-/** Google's consent message (UMP) for players who need one. Returns whether ads may be requested. */
-export async function gatherAdConsent(): Promise<boolean | null> {
-  if (!KEYS.admob.useTestAds && !KEYS.admob.rewardedAndroid && !KEYS.admob.rewardedIos) return null;
-  try {
-    const info = await AdsConsent.gatherConsent();
-    return info.canRequestAds;
-  } catch {
-    return null;
-  }
+/** True when MAX serves the ads: its own consent flow replaces the in-game sheet. */
+export function hasRealAds() {
+  return realAds;
 }
 
-export async function requestTracking() {
-  if (!ios) return;
+/** Settings > Privacy choices: Google's consent form again for players in consent regions. Returns false when the
+ *  SDK has nothing to show (the caller then shows the in-game sheet). */
+export async function showPrivacyChoices(): Promise<boolean> {
+  if (!realAds || maxConfig?.consentFlowUserGeography !== ConsentFlowUserGeography.GDPR) return false;
   try {
-    await requestTrackingPermissionsAsync();
+    return (await AppLovinMAX.showCmpForExistingUser()) === null;
   } catch {
-    /* ignore */
+    return false;
   }
 }

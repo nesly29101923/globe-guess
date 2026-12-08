@@ -7,7 +7,7 @@ import { ScreenHeader } from '../components/hud';
 import { Icon, type IconName } from '../components/Icon';
 import { SettingsPanel } from '../components/SettingsPanel';
 import { Deferred, PopIn, Press, T } from '../components/ui';
-import { askPrompt } from '../game/hosts';
+import { openPrivacyChoices } from '../game/consent';
 import { t } from '../i18n/strings';
 import { grantProduct } from '../logic/economy';
 import { purchases } from '../services/purchases';
@@ -42,7 +42,7 @@ export default function SettingsScreen() {
         <Deferred frames={1}>
         <PopIn style={[st.card, shadow.soft]}>
           <Row icon={restored ? 'check-bold' : 'restore'} label={t('restore')} onPress={restore} testID="settings-restore" />
-          <Row icon="shield-account" label={t('privacy_choices')} onPress={() => askPrompt('consent')} testID="settings-consent" />
+          <Row icon="shield-account" label={t('privacy_choices')} onPress={() => void openPrivacyChoices()} testID="settings-consent" />
           <Row icon="file-document" label={t('privacy')} onPress={() => Linking.openURL(PRIVACY_URL)} />
           <Row icon="translate" label={`${t('language')}: English`} onPress={() => {}} />
         </PopIn>
