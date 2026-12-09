@@ -1,0 +1,6 @@
+# StorePilot: signing files are read on the Mini, never uploaded with the code
+credentials.json
+node_modules/
+# StorePilot: EAS runs prebuild from app.json, so the committed native folders are left out
+/android
+/ios

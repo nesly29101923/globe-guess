@@ -11,8 +11,8 @@
       "bundleIdentifier": "com.trendforge.globeguess",
       "requireFullScreen": true,
       "infoPlist": {
-        "NSUserTrackingUsageDescription": "Your data is used to show ads that are more relevant to you.",
         "ITSAppUsesNonExemptEncryption": false,
+        "NSUserTrackingUsageDescription": "Your data is used to show ads that are more relevant to you.",
         "CADisableMinimumFrameDurationOnPhone": false,
         "GADApplicationIdentifier": "ca-app-pub-6347586922334158~9452464435",
         "SKAdNetworkItems": [
