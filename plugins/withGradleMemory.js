@@ -3,10 +3,11 @@
 const { withGradleProperties } = require('expo/config-plugins');
 
 const PROPS = {
-  'org.gradle.jvmargs': '-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8',
+  'org.gradle.jvmargs': '-Xmx4096m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8',
   'org.gradle.parallel': 'false',
-  'org.gradle.workers.max': '2',
-  'kotlin.daemon.jvmargs': '-Xmx1536m',
+  'org.gradle.workers.max': '1',
+  // no separate Kotlin JVM next to Gradle's: one heap instead of two
+  'kotlin.compiler.execution.strategy': 'in-process',
 };
 
 module.exports = function withGradleMemory(config) {
