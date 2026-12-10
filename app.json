@@ -559,7 +559,8 @@
         }
       ],
       "./plugins/withGradleMemory",
-      "./plugins/withProguardKeep"
+      "./plugins/withProguardKeep",
+      "./plugins/withMaxRnHeaders"
     ],
     "scheme": "globeguess",
     "backgroundColor": "#C9E2F6",
