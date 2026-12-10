@@ -1,15 +1,14 @@
-// react-native-applovin-max imports <React/RCTImageView.h>. With dynamic frameworks (which
-// react-native-firebase needs) React Native's image headers are not visible to that pod, so the iOS
-// build stops there. This gives only that pod a folder React/ with links to RN's image headers.
+// react-native-applovin-max 9.6.0 imports <React/RCTImageView.h>, a header React Native 0.88 no
+// longer ships (it went with the legacy architecture). MAX never uses it, so this gives only that pod
+// an empty stand-in header and the iOS build compiles. Drop this plugin once AppLovin removes the import.
 const { withPodfile } = require('expo/config-plugins');
 
-const MARK = '# StorePilot: RN image headers for react-native-applovin-max';
+const MARK = '# StorePilot: stand-in for <React/RCTImageView.h> in react-native-applovin-max';
 const RUBY = `
     ${MARK}
-    rn_image = File.join(File.dirname(\`node --print "require.resolve('react-native/package.json')"\`.strip), 'Libraries', 'Image')
     shim_root = File.join(__dir__, 'storepilot-rn-headers')
     FileUtils.mkdir_p(File.join(shim_root, 'React'))
-    Dir[File.join(rn_image, '*.h')].each { |h| FileUtils.ln_sf(h, File.join(shim_root, 'React', File.basename(h))) }
+    File.write(File.join(shim_root, 'React', 'RCTImageView.h'), "// Empty: React Native 0.88 removed RCTImageView; react-native-applovin-max imports it without using it.\\n")
     installer.pods_project.targets.each do |t|
       next unless t.name == 'react-native-applovin-max'
       t.build_configurations.each do |bc|
