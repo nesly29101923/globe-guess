@@ -25,6 +25,13 @@ import { FpsMeter } from '../components/FpsMeter';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+let adsStarted = false;
+function startAdsOnce() {
+  if (adsStarted) return;
+  adsStarted = true;
+  maybeAskConsent();
+}
+
 export default function RootLayout() {
   // the icon font loads with the text fonts, so no icon pops in late
   const [fontsLoaded, fontError] = useFonts({ ...fontFiles, ...iconFont });
@@ -41,7 +48,9 @@ export default function RootLayout() {
     purchases.init();
     const g = useGame.getState();
     if (g.save.sessions <= 1 && g.save.totalRounds === 0) analytics.log('first_open', {});
-    maybeAskConsent();
+    // AppLovin MAX (consent flow, then the ads SDK and its networks) starts once the menu is on screen, not here
+    // behind the splash: its start does main-thread work that held the first frame back (start time 5.55 s on a
+    // low-end phone). No ad is shown that early anyway, and its consent message still comes at first launch.
     const sub = AppState.addEventListener('change', (s) => {
       if (s !== 'active') {
         flushSave();
@@ -53,7 +62,9 @@ export default function RootLayout() {
 
   useEffect(() => {
     if ((fontsLoaded || fontError) && ready) {
-      SplashScreen.hideAsync().catch(() => {});
+      SplashScreen.hideAsync()
+        .catch(() => {})
+        .finally(() => setTimeout(startAdsOnce, 300)); // a moment after the first frame of the menu
       warmAllIdle(); // map shapes parse in the background, a few ms at a time
     }
   }, [fontsLoaded, fontError, ready]);

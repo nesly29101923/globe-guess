@@ -6,7 +6,7 @@
 // - a view layer: exactly what a camera position shows, pixel for pixel, so the map at rest is as sharp as vectors.
 // A frame is then a handful of images moved by the camera transform.
 import { FilterMode, MipmapMode, PaintStyle, Skia, type SkCanvas, type SkImage, type SkPaint } from '@shopify/react-native-skia';
-import { PixelRatio } from 'react-native';
+import { Dimensions, PixelRatio } from 'react-native';
 import type { Topic } from '../config/levels';
 import { COUNTRIES, STATES } from '../data/gameData';
 import type { Scene } from '../logic/types';
@@ -161,7 +161,12 @@ function paint(wPx: number, hPx: number, o: DrawOpts): SkImage | null {
 
 // The world is painted finer than a screen needs when it shows the whole map, because the camera also sees it
 // zoomed in: right after leaving a place and just before reaching one. 4096 is every phone GPU's safe texture width.
-const WORLD_PX = PixelRatio.get() >= 2.5 ? 4096 : 3072;
+// Sized by the screen's real pixels, not its density: the home globe at rest is about 0.46 x the screen's short side
+// in radius, so 3072 px around the world (489 px per radian) is already one texel per pixel on a 1080 px wide phone.
+// 4096 there cost 45 MB more per world image (its CPU copy and its GPU texture, plus the half-size one) and a longer
+// paint; only screens wider than about 1100 px need it.
+const SHORT_SIDE_PX = Math.min(Dimensions.get('screen').width, Dimensions.get('screen').height) * PixelRatio.get();
+const WORLD_PX = SHORT_SIDE_PX > 1100 ? 4096 : 3072;
 const USA_PX = 2048;
 
 type World = { layer: Layer | null; used: number; failed: boolean; finish: () => Layer | null; drop: () => void };
