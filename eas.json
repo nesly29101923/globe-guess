@@ -44,6 +44,9 @@
       },
       "ios": {
         "simulator": true
+      },
+      "env": {
+        "EXPO_PUBLIC_STOREPILOT_PROBE": "1"
       }
     }
   },
