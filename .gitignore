@@ -1,8 +1,8 @@
 node_modules/
 dist/
 .expo/
-ios/
-android/
+/ios
+/android
 *.log
 .DS_Store
 public/canvaskit.wasm
