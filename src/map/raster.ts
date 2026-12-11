@@ -164,7 +164,7 @@ function paint(wPx: number, hPx: number, o: DrawOpts): SkImage | null {
 const WORLD_PX = PixelRatio.get() >= 2.5 ? 4096 : 3072;
 const USA_PX = 2048;
 
-type World = { layer: Layer | null; used: number; failed: boolean; finish: () => Layer | null };
+type World = { layer: Layer | null; used: number; failed: boolean; finish: () => Layer | null; drop: () => void };
 const worlds = new Map<string, World>();
 let clock = 0;
 
@@ -202,6 +202,7 @@ function startWorld(scene: Scene, topic: Topic | 'all', theme: MapTheme): World 
         surface.flush();
         world.layer = { image: surface.makeImageSnapshot(), x: rect[0], y: rect[1], w, h: hPx / ppu, ppu, scene };
         (surface as unknown as Disposable).dispose?.();
+        surface = null;
         paintLog.push({ ms: Math.round(spent + performance.now() - t0), px: wPx * hPx, lod: 2 });
       }
     } catch {
@@ -220,6 +221,18 @@ function startWorld(scene: Scene, topic: Topic | 'all', theme: MapTheme): World 
       while (!world.layer && !world.failed) one();
       return world.layer;
     },
+    // dropped from the cache: free its pixels now (about 45 MB at 4096 px), not whenever the garbage collector runs
+    drop: () => {
+      world.failed = true; // a paint still queued stops here
+      (surface as unknown as Disposable | null)?.dispose?.();
+      surface = null;
+      const l = world.layer;
+      if (!l) return;
+      const half = halves.get(l.image);
+      halves.delete(l.image);
+      retire(half);
+      retire(l);
+    },
   };
   return world;
 }
@@ -233,10 +246,17 @@ function worldFor(scene: Scene, topic: Topic | 'all', theme: MapTheme): World & 
   if (!hit) {
     hit = startWorld(scene, topic, theme);
     worlds.set(key, hit);
-    // a few stay cached (world, USA, another theme); older ones are dropped and freed with the garbage
+    // a few stay cached; older ones are dropped and their pixels freed (a moment later, see retire). Each quiz topic
+    // colours the land its own way, so every new topic made another 45 MB image and memory grew all session. The
+    // menus' own images for this theme ('all' colouring, world and USA) are never dropped: the home globe and the
+    // explore map under the play screen still show them.
     if (worlds.size > 3) {
-      const oldest = [...worlds.entries()].filter(([k]) => k !== key).sort((a, b) => a[1].used - b[1].used)[0];
-      worlds.delete(oldest[0]);
+      const keep = (k: string) => k === key || (k.endsWith(`:${theme.id}`) && /^(world:all|usa:usa):/.test(k));
+      const oldest = [...worlds.entries()].filter(([k]) => !keep(k)).sort((a, b) => a[1].used - b[1].used)[0];
+      if (oldest) {
+        worlds.delete(oldest[0]);
+        oldest[1].drop();
+      }
     }
   }
   hit.used = ++clock;
