@@ -42,6 +42,7 @@ export function itemPath(scene: Scene, id: string, lod: Lod = 0): SkPath | null 
   if (!raw) return null;
   // even-odd: lakes and enclaves stay holes
   const p = Skia.PathBuilder.MakeFromPath(raw).setFillType(FillType.EvenOdd).detach();
+  raw.dispose(); // the copy above is the one kept: don't hold every outline twice until the garbage collector runs
   pathCache.set(key, p);
   return p;
 }
@@ -84,12 +85,16 @@ export function glowImage(path: SkPath, sigma: number, pxPerUnit: number): { ima
     canvas.scale(k, k);
     canvas.translate(-x, -y);
     const paint = Skia.Paint();
+    const blur = Skia.MaskFilter.MakeBlur(BlurStyle.Normal, sigma, true);
     paint.setColor(Skia.Color('#FFFFFF'));
     paint.setAntiAlias(true);
-    paint.setMaskFilter(Skia.MaskFilter.MakeBlur(BlurStyle.Normal, sigma, true));
+    paint.setMaskFilter(blur);
     canvas.drawPath(path, paint);
     surface.flush();
     const image = surface.makeImageSnapshot();
+    surface.dispose();
+    paint.dispose();
+    blur.dispose();
     return { image, x, y, w: pw / k, h: ph / k };
   } catch {
     return null;

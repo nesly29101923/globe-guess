@@ -40,8 +40,12 @@ type DrawOpts = {
   doneColor?: string; // tint of the `done` places (default: the theme's)
 };
 
+// paints made by fill() and stroke() for the land steps being built: landSteps hands them to its last step
+const made: SkPaint[] = [];
+
 function fill(color: string): SkPaint {
   const p = Skia.Paint();
+  made.push(p);
   p.setAntiAlias(true);
   p.setColor(Skia.Color(color));
   return p;
@@ -121,6 +125,9 @@ function landSteps(c: SkCanvas, o: DrawOpts): (() => void)[] {
     each(done, fill(o.doneColor ?? th.done));
     each(done, stroke(th.landEdge, Math.max(M.edge * u, px)));
   }
+  // the last step frees this image's paints at once (not whenever the garbage collector runs)
+  const paints = made.splice(0);
+  steps.push(() => paints.forEach((x) => x.dispose()));
   return steps;
 }
 
@@ -131,19 +138,22 @@ if (typeof document !== 'undefined') (globalThis as unknown as Record<string, un
 type Disposable = { dispose?: () => void };
 
 function paint(wPx: number, hPx: number, o: DrawOpts): SkImage | null {
+  let surface: ReturnType<typeof Skia.Surface.Make> = null;
   try {
     const t0 = performance.now();
-    const surface = Skia.Surface.Make(wPx, hPx);
+    surface = Skia.Surface.Make(wPx, hPx);
     if (!surface) return null;
     for (const step of landSteps(surface.getCanvas(), o)) step();
     surface.flush();
     const image = surface.makeImageSnapshot();
-    (surface as unknown as Disposable).dispose?.();
     paintLog.push({ ms: Math.round(performance.now() - t0), px: wPx * hPx, lod: o.lod });
     if (paintLog.length > 60) paintLog.shift();
     return image;
   } catch {
     return null;
+  } finally {
+    // also when painting failed: a view-sized surface is several MB
+    (surface as unknown as Disposable | null)?.dispose?.();
   }
 }
 

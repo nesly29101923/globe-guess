@@ -86,6 +86,10 @@ function MapCanvasImpl(p: Props) {
     const unitAtRest = frameItem(item, p.scene, p.box).w / W; // map units per dp when the target is framed
     return glowImage(target, M.glowBlur * unitAtRest, 0.5 / unitAtRest);
   }, [target, item, p.scene, p.box, W, p.target2Id]);
+  // a question's glow is freed a moment after the next one replaces it (a frame in flight may still use it)
+  useEffect(() => () => {
+    if (glow) setTimeout(() => glow.image.dispose(), 2000);
+  }, [glow]);
 
   const pulse = useSharedValue(0.5);
   useEffect(() => {

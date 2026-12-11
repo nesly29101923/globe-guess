@@ -146,6 +146,7 @@ function blankImage(): SkImage | null {
   if (!blank) {
     const s = Skia.Surface.Make(2, 2);
     blank = s ? s.makeImageSnapshot() : null;
+    s?.dispose();
   }
   return blank;
 }
@@ -442,7 +443,12 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
     edgeP.setStrokeWidth(edgeUnits);
     c.drawPath(path, edgeP);
     surface.flush();
-    setMask({ image: surface.makeImageSnapshot(), x: x0, y: y0, ppu, w, h, cx: b.x + b.width / 2 });
+    const maskImage = surface.makeImageSnapshot();
+    // free the surface's pixels now: left to the garbage collector, every tap kept up to 9 MB alive for minutes
+    surface.dispose();
+    fillP.dispose();
+    edgeP.dispose();
+    setMask({ image: maskImage, x: x0, y: y0, ppu, w, h, cx: b.x + b.width / 2 });
     setPicked(hit);
     play('pop');
     haptic.tap();
