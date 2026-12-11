@@ -9,7 +9,7 @@ import { buildRound, optionsFor, pickItems, tierCounts } from '../picker';
 import { addXp, totalXpTo } from '../progression';
 import { makeRng } from '../rng';
 import { finishRound, scoreFor, starsFor } from '../round';
-import { migrate, newSave, type SaveState } from '../save';
+import { migrate, newSave, SAVE_VERSION, type SaveState } from '../save';
 import { canRepair, displayedStreak, onRoundFinished, repair } from '../streak';
 import { dayKey, daysBetween } from '../time';
 import type { Answer } from '../types';
@@ -282,7 +282,7 @@ describe('journey, hearts, ads, saves', () => {
   test('saves migrate without losing coins or streak', () => {
     const v1 = { version: 1, coins: 1234, level: 7, xp: 40, streak: { count: 12, lastDay: '2026-11-14' }, survivalBest: 31, hearts: { count: 2 } };
     const s = migrate(v1, T0);
-    expect(s.version).toBe(2);
+    expect(s.version).toBe(SAVE_VERSION);
     expect(s.coins).toBe(1234);
     expect(s.streak.count).toBe(12);
     expect(s.streak.freezes).toBe(0);
@@ -290,5 +290,165 @@ describe('journey, hearts, ads, saves', () => {
     expect(s.hearts.count).toBe(2);
     expect(migrate(null, T0).coins).toBe(balance.start.coins);
     expect(daysBetween('2026-11-14', '2026-11-16')).toBe(2);
+  });
+});
+
+describe('capital questions', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { capitalOf } = require('../../data/capitals');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { buildRound: build } = require('../picker');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { makeRng: rngOf } = require('../rng');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { dailyQuestions: daily } = require('../daily');
+
+  test('every option of a capital question has a capital, all four different', () => {
+    for (const topic of ['world', 'europe', 'usa', 'africa', 'oceania']) {
+      const qs = build(topic, { capital: 1 }, [0.2, 0.2, 0.2, 0.2, 0.2], 10, rngOf(`cap-${topic}`));
+      expect(qs).toHaveLength(10);
+      for (const q of qs) {
+        expect(q.type).toBe('capital');
+        const caps = q.options.map((o: string) => capitalOf(o));
+        expect(caps.every(Boolean)).toBe(true);
+        expect(new Set(caps).size).toBe(q.options.length);
+        expect(q.options[q.answer]).toBe(q.itemId);
+      }
+    }
+  });
+
+  test('disputed or split capitals are never asked', () => {
+    const qs = build('world', { capital: 1 }, [0.2, 0.2, 0.2, 0.2, 0.2], 200, rngOf('cap-all'));
+    // (200 is more than there are capitals: the rest of the round is filled with map questions, which may be anywhere)
+    for (const q of qs.filter((x: { type: string }) => x.type === 'capital')) for (const o of q.options) expect(['BO', 'ZA', 'IL', 'LK', 'SZ', 'NR']).not.toContain(o);
+  });
+
+  test('a mixed round never asks the same place twice', () => {
+    const qs = build('europe', { map: 0.5, capital: 0.5 }, [0.2, 0.2, 0.2, 0.2, 0.2], 10, rngOf('mix'));
+    expect(new Set(qs.map((q: { itemId: string }) => q.itemId)).size).toBe(10);
+  });
+
+  test('the Daily Challenge has one capital question and no repeats', () => {
+    const qs = daily('2026-11-22');
+    expect(qs.filter((q: { type: string }) => q.type === 'capital')).toHaveLength(1);
+    expect(new Set(qs.map((q: { itemId: string }) => q.itemId)).size).toBe(qs.length);
+  });
+});
+
+describe('bigger and borders questions', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { buildRound: build, MIN_AREA_RATIO } = require('../picker');
+  const { makeRng: rngOf } = require('../rng');
+  const { borderInfo, areaOf, itemById } = require('../../data/gameData');
+  const { dailyQuestions: daily } = require('../daily');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const mix = [0.2, 0.2, 0.2, 0.2, 0.2];
+
+  test('bigger: two places, the answer is the bigger one by a clear margin', () => {
+    for (const topic of ['world', 'europe', 'usa', 'americas']) {
+      for (const q of build(topic, { bigger: 1 }, mix, 10, rngOf(`big-${topic}`)).filter((x: { type: string }) => x.type === 'bigger')) {
+        expect(q.options).toHaveLength(2);
+        const [a, b] = q.options.map((o: string) => areaOf(itemById(o)));
+        const big = Math.max(a, b);
+        expect(areaOf(itemById(q.options[q.answer]))).toBe(big);
+        expect(q.options[q.answer]).toBe(q.itemId);
+        expect(big / Math.min(a, b)).toBeGreaterThanOrEqual(MIN_AREA_RATIO);
+      }
+    }
+  });
+
+  test('borders: exactly one option borders the subject, and the others are clearly apart', () => {
+    for (const topic of ['world', 'africa', 'usa', 'europe']) {
+      const qs = build(topic, { borders: 1 }, mix, 10, rngOf(`bor-${topic}`)).filter((x: { type: string }) => x.type === 'borders');
+      expect(qs.length).toBeGreaterThan(5);
+      for (const q of qs) {
+        const info = borderInfo(q.subjectId);
+        expect(q.options).toHaveLength(4);
+        expect(q.options.filter((o: string) => info.borders.includes(o))).toEqual([q.itemId]);
+        for (const o of q.options) if (o !== q.itemId) expect(info.far).toContain(o);
+      }
+    }
+  });
+
+  test('arguable borders are never asked', () => {
+    const bad = [['DJ', 'SO'], ['AL', 'RS'], ['IN', 'AF'], ['SG', 'MY'], ['US-MI', 'US-IL']];
+    for (const [x, y] of bad) {
+      for (const [s, o] of [[x, y], [y, x]]) {
+        const info = borderInfo(s);
+        if (!info) continue;
+        expect(info.borders).not.toContain(o);
+        expect(info.far).not.toContain(o);
+      }
+    }
+  });
+
+  test('the Daily Challenge has one size question and no place twice', () => {
+    const qs = daily('2026-11-23');
+    expect(qs.filter((q: { type: string }) => q.type === 'bigger')).toHaveLength(1);
+    const used = qs.flatMap((q: { type: string; options: string[]; itemId: string }) => (q.type === 'bigger' ? q.options : [q.itemId]));
+    expect(new Set(used).size).toBe(used.length);
+  });
+});
+
+describe('mixed Journey and packs', () => {
+  test('the Journey is world-wide, mixes kinds of question and gets harder from start to end', () => {
+    const { CHAPTERS: CH, LEVELS: LV, journeyDifficulty } = require('../../config/levels');
+    expect(LV.every((l: { topic: string }) => l.topic === 'world')).toBe(true);
+    // every chapter after the first has at least three different kinds of question
+    for (let c = 1; c < CH.length; c++) {
+      const kinds = new Set<string>();
+      for (const l of LV.filter((x: { chapterIndex: number }) => x.chapterIndex === c)) for (const k of Object.keys(l.types)) kinds.add(k);
+      expect(kinds.size).toBeGreaterThanOrEqual(3);
+    }
+    // difficulty: the first level is the easiest, the last boss the hardest; each chapter starts harder than the last
+    expect(journeyDifficulty(0, 0, false)).toBe(0);
+    expect(journeyDifficulty(CH.length - 1, 9, true)).toBeGreaterThan(3.8);
+    for (let c = 1; c < CH.length; c++) expect(journeyDifficulty(c, 0, false)).toBeGreaterThan(journeyDifficulty(c - 1, 0, false));
+    // tier mixes add up to 1
+    for (const l of LV) expect(Math.abs(l.mix.reduce((a: number, b: number) => a + b, 0) - 1)).toBeLessThan(0.03);
+  });
+  test('a Journey round can be built for every level', () => {
+    const { LEVELS: LV } = require('../../config/levels');
+    for (const l of LV) {
+      const qs = buildRound(l.topic, l.types, l.mix, 10, makeRng(l.id));
+      expect(qs.length).toBe(10);
+    }
+  });
+  test('packs open at their level or for coins, and do not count for Journey chapters', () => {
+    const { PACK_LEVELS: PL } = require('../../config/levels');
+    const { buyPack, packOpen, totalStars } = require('../journey');
+    let s = newSave(T0);
+    expect(packOpen(s, 'usa_states')).toBe(false);
+    expect(isLevelOpen(s, PL.usa_states[0])).toBe(false);
+    expect(buyPack(s, 'usa_states').ok).toBe(false); // 100 coins at the start
+    s = { ...s, coins: 5000 };
+    const r = buyPack(s, 'usa_states');
+    expect(r.ok).toBe(true);
+    expect(r.state.coins).toBe(5000 - 600);
+    s = r.state;
+    expect(isLevelOpen(s, PL.usa_states[0])).toBe(true);
+    expect(isLevelOpen(s, PL.usa_states[1])).toBe(false);
+    s.journey.stars[PL.usa_states[0].id] = 3;
+    expect(isLevelOpen(s, PL.usa_states[1])).toBe(true);
+    expect(totalStars(s)).toBe(0);
+    expect(packOpen({ ...newSave(T0), level: 8 }, 'usa_states')).toBe(true);
+  });
+  test('a v2 save keeps its progress: world chapters move onto the Journey, place chapters become packs', () => {
+    const v2 = {
+      ...newSave(T0), version: 2, packs: undefined,
+      journey: { stars: {
+        'world_famous-1': 3, 'world_famous-2': 2, 'usa_1-1': 3, 'usa_1-2': 1, 'europe-1': 2, 'flags_1-1': 1, 'usa_2-3': 2,
+      }, bossesCleared: [], chaptersCompleted: [] },
+    } as unknown as Record<string, unknown>;
+    const m = migrate(v2, T0);
+    expect(m.version).toBe(3);
+    expect(m.journey.stars[LEVELS[0].id]).toBe(3);
+    expect(m.journey.stars[LEVELS[1].id]).toBe(2);
+    expect(m.journey.stars[LEVELS[2].id]).toBe(1); // flags_1-1
+    expect(m.journey.stars['usa_states-1']).toBe(3);
+    expect(m.journey.stars['usa_states-13']).toBe(2);
+    expect(m.journey.stars['europe-1']).toBe(2);
+    expect(m.journey.stars['world_famous-1']).toBeUndefined();
+    expect(new Set(m.packs.owned)).toEqual(new Set(['usa_states', 'europe']));
   });
 });

@@ -1,14 +1,56 @@
 import { balance } from '../config/balance';
-import { CHAPTERS, LEVELS, LEVEL_BY_ID, type LevelDef } from '../config/levels';
+import { CHAPTERS, LEVELS, LEVEL_BY_ID, PACK_BY_ID, PACK_LEVELS, PACKS, type LevelDef } from '../config/levels';
 import type { SaveState } from './save';
 
+/** Stars on the Journey (packs have their own and do not open Journey chapters). */
 export function totalStars(s: SaveState): number {
-  return Object.values(s.journey.stars).reduce((a, b) => a + b, 0);
+  let n = 0;
+  for (const l of LEVELS) n += s.journey.stars[l.id] ?? 0;
+  return n;
+}
+
+/** The levels of a Journey chapter or of a pack. */
+export function groupLevels(id: string): LevelDef[] {
+  return PACK_LEVELS[id] ?? LEVELS.filter((l) => l.chapter === id);
 }
 
 export function chapterStars(s: SaveState, chapterId: string): { have: number; max: number } {
-  const ls = LEVELS.filter((l) => l.chapter === chapterId);
+  const ls = groupLevels(chapterId);
   return { have: ls.reduce((a, l) => a + (s.journey.stars[l.id] ?? 0), 0), max: ls.length * 3 };
+}
+
+// ---------------------------------------------------------------- packs
+
+/** A pack can be played: bought, or the player has reached its level. */
+export function packOpen(s: SaveState, id: string): boolean {
+  const p = PACK_BY_ID[id];
+  return !!p && (s.packs.owned.includes(id) || s.level >= p.openLevel);
+}
+
+/** Open a pack early for coins. */
+export function buyPack(s: SaveState, id: string): { state: SaveState; ok: boolean; reason?: 'coins' | 'open' | 'unknown' } {
+  const p = PACK_BY_ID[id];
+  if (!p) return { state: s, ok: false, reason: 'unknown' };
+  if (packOpen(s, id)) return { state: s, ok: false, reason: 'open' };
+  if (s.coins < p.price) return { state: s, ok: false, reason: 'coins' };
+  return { state: { ...s, coins: s.coins - p.price, packs: { ...s.packs, owned: [...s.packs.owned, id] } }, ok: true };
+}
+
+/** Packs that are open and not started yet: shown as a number on the Packs button. */
+export function freshPacks(s: SaveState): number {
+  return PACKS.filter((p) => packOpen(s, p.id) && !(s.journey.stars[PACK_LEVELS[p.id][0].id] ?? 0)).length;
+}
+
+/** The level a pack points at: the first open level without a star, else the last one. */
+export function currentPackLevel(s: SaveState, id: string): LevelDef {
+  const ls = PACK_LEVELS[id];
+  let last = ls[0];
+  for (const l of ls) {
+    if (!isLevelOpen(s, l)) break;
+    last = l;
+    if (!s.journey.stars[l.id]) return l;
+  }
+  return last;
 }
 
 export type ChapterLock = { open: boolean; needStars: number; needBoss: string | null };
@@ -24,6 +66,10 @@ export function chapterLock(s: SaveState, chapterIndex: number): ChapterLock {
 }
 
 export function isLevelOpen(s: SaveState, l: LevelDef): boolean {
+  if (l.pack) {
+    if (!packOpen(s, l.pack)) return false;
+    return l.index === 0 || (s.journey.stars[PACK_LEVELS[l.pack][l.index - 1].id] ?? 0) > 0;
+  }
   if (!chapterLock(s, l.chapterIndex).open) return false;
   if (l.globalIndex === 0) return true;
   const prev = LEVELS[l.globalIndex - 1];
@@ -43,7 +89,8 @@ export function currentLevel(s: SaveState): LevelDef {
 
 export function nextLevelAfter(s: SaveState, id: string): LevelDef | null {
   const l = LEVEL_BY_ID[id];
-  const n = LEVELS[l.globalIndex + 1];
+  if (!l) return null;
+  const n = l.pack ? PACK_LEVELS[l.pack][l.index + 1] : LEVELS[l.globalIndex + 1];
   return n && isLevelOpen(s, n) ? n : null;
 }
 

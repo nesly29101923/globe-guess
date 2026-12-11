@@ -17,15 +17,21 @@ import { installRealProviders } from '../services/real';
 import { remoteConfig } from '../services/remoteConfig';
 import { flushSave, useGame } from '../store/store';
 import { fontFiles } from '../theme';
-import { useIsDark, usePalette } from '../theme/usePalette';
+import { iconFont } from '../components/Icon';
+import { warmAllIdle } from '../map/shapes';
+import { colors, darkColors } from '../theme';
+import { ThemeProvider, useResolvedDark } from '../theme/usePalette';
+import { FpsMeter } from '../components/FpsMeter';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
-  const [fontsLoaded, fontError] = useFonts(fontFiles);
+  // the icon font loads with the text fonts, so no icon pops in late
+  const [fontsLoaded, fontError] = useFonts({ ...fontFiles, ...iconFont });
   const ready = useGame((g) => g.ready);
-  const dark = useIsDark();
-  const pal = usePalette();
+  const dark = useResolvedDark();
+  const pal = dark ? darkColors : colors;
+  const showFps = useGame((g) => g.save.settings.showFps);
 
   useEffect(() => {
     installRealProviders();
@@ -46,7 +52,10 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if ((fontsLoaded || fontError) && ready) SplashScreen.hideAsync().catch(() => {});
+    if ((fontsLoaded || fontError) && ready) {
+      SplashScreen.hideAsync().catch(() => {});
+      warmAllIdle(); // map shapes parse in the background, a few ms at a time
+    }
   }, [fontsLoaded, fontError, ready]);
 
   if ((!fontsLoaded && !fontError) || !ready) return <View style={{ flex: 1, backgroundColor: pal.bg }} />;
@@ -54,11 +63,15 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
+        <ThemeProvider dark={dark}>
         <StatusBar style={dark ? 'light' : 'dark'} />
-        <Stack screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: pal.bg } }} />
+        {/* freezeOnBlur: screens under the top one (home under a round) stop re-rendering while hidden */}
+        <Stack screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: pal.bg }, freezeOnBlur: true }} />
         <FxLayer />
         <PromptHost />
         <AdHost />
+        {showFps ? <FpsMeter /> : null}
+        </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

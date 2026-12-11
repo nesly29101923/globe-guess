@@ -3,59 +3,85 @@
 import { router } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
-import Animated, { Easing, cancelAnimation, runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, cancelAnimation, runOnJS, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { balance } from '../config/balance';
 import { COSMETICS } from '../config/cosmetics';
-import { Press, T } from '../components/ui';
-import { AnswerButton, AnswerPill, ComboBadge, FlagCard, PowerupButton, ProgressDots, TimerRing, TitleCard, type ButtonState } from '../components/round';
-import { itemById, itemName } from '../data/gameData';
+import { PopIn, Press, T, fitSize } from '../components/ui';
+import { Icon, ICONS } from '../components/Icon';
+import { AnswerButton, AnswerPill, ComboBadge, FlagCard, PowerupButton, ProgressDots, TimerRing, TitleCard, answerTextWidth, type ButtonState } from '../components/round';
+import { areaOf, itemById, itemName, optionLabel } from '../data/gameData';
+import { capitalOf } from '../data/capitals';
 import { haptic } from '../feedback/haptics';
 import { play, playCorrect } from '../feedback/sfx';
-import { t, upper } from '../i18n/strings';
+import { fmt, t, upper, fmtArea } from '../i18n/strings';
 import { spendPowerup } from '../logic/economy';
 import { comboMultiplier, scoreFor } from '../logic/round';
 import type { PowerupId } from '../logic/save';
-import type { Answer, Question, QuizDef } from '../logic/types';
-import { easeInOut, frameItem, needsWrap, neutralCam, unwrapTowards, widen, zoomAt, zoomLength, type Box, type Cam } from '../map/camera';
-import { MapCanvas } from '../map/MapCanvas';
-import { warmScene } from '../map/shapes';
+import type { Answer, Question, QuizDef, Scene } from '../logic/types';
+import { easeInOut, frameItem, neutralCam, unwrapTowards, widen, WRAP, zoomAt, zoomLength, type Box, type Cam } from '../map/camera';
+import { MapCanvas, SECOND } from '../map/MapCanvas';
+import { dropAhead, hasAhead, prerenderStop, renderView, retire, retireStop, takeStop, type Layer, type ShownLayer, type Stop, type ViewSpec } from '../map/raster';
+import { warmViews } from '../map/shapes';
+import { useMapZoom } from '../map/useMapZoom';
+import { GestureDetector } from 'react-native-gesture-handler';
 import { ads } from '../services/ads';
 import { analytics } from '../services/analytics';
 import { useGame } from '../store/store';
-import { colors, layout, map as M, mapThemes, motion, radius, shadow, type Palette } from '../theme';
+import { layout, map as M, mapThemes, motion, radius, shadow, sizes, type, type Palette } from '../theme';
 import { survivalBatch } from './quizFactory';
 import { SecondChanceSheet } from './SecondChanceSheet';
 import { PauseSheet } from './PauseSheet';
 import { useIsDark, usePalette, useStyles } from '../theme/usePalette';
+import { createTicker } from './ticker';
+import { camFor, secondOf, targetOf } from './questionCam';
 
 type Phase = 'fly' | 'ask' | 'offer' | 'reveal' | 'done';
 const LETTERS = ['A', 'B', 'C', 'D'];
 
 export type RoundResult = { answers: Answer[]; quiz: QuizDef; powerupsUsed: number; durationMs: number };
 
+/** The text on the answer pill at the reveal. */
+function revealText(q: Question): string {
+  if (q.type === 'capital') return `${capitalOf(q.itemId) ?? ''} · ${itemName(q.itemId)}`;
+  if (q.type === 'bigger') return `${itemName(q.itemId)} · ${fmtArea(areaOf(itemById(q.itemId)))}`;
+  if (q.type === 'borders') return t('borders_reveal', { a: itemName(q.itemId), b: itemName(q.subjectId ?? '') });
+  return itemName(q.itemId);
+}
+
 export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDef; onDone: (r: RoundResult) => void; onQuit: () => void }) {
   const colors = usePalette();
   const st = useStyles(make_st);
   const { width: SW, height: SH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const save = useGame((g) => g.save);
+  // only the parts of the save this screen shows: a change elsewhere in the save must not re-render the round
+  const mapThemeId = useGame((g) => g.save.cosmetics.mapTheme);
+  const buttonStyle = useGame((g) => g.save.cosmetics.buttonStyle);
+  const powerups = useGame((g) => g.save.powerups);
+  const secondChanceTaught = useGame((g) => g.save.taught.secondChance);
+  const playerLevel = useGame((g) => g.save.level);
   const update = useGame((g) => g.update);
   const W = Math.min(SW, layout.maxWidth);
   const dark = useIsDark();
-  const chosen = COSMETICS.find((c) => c.id === save.cosmetics.mapTheme)?.theme ?? 'classic';
+  const chosen = COSMETICS.find((c) => c.id === mapThemeId)?.theme ?? 'classic';
   const theme = mapThemes[chosen === 'classic' && dark ? 'night' : chosen] ?? mapThemes.classic;
 
   // ---- layout (portrait, answers in thumb reach)
   const top = insets.top + 8;
-  const titleH = 78;
+  const titleH = 52;
   const dotsY = top + titleH + 8;
-  const showPowerups = initialQuiz.mode !== 'first';
+  // power-ups are on screen only once the player has one (or is about to be given one): no empty buttons
+  const [showPowerups] = useState(() => {
+    if (initialQuiz.mode === 'first') return false;
+    const s0 = useGame.getState().save;
+    const owned = s0.powerups.fiftyFifty + s0.powerups.freeze + s0.powerups.skip > 0;
+    return owned || s0.level >= Math.min(balance.powerupTeachAtLevel.fiftyFifty, balance.powerupTeachAtLevel.freeze, balance.powerupTeachAtLevel.skip);
+  });
   const bottomPad = Math.max(insets.bottom, 12);
-  const puH = showPowerups ? 70 : 0;
+  const puH = showPowerups ? sizes.big + 18 : 0;
   const gridH = 58 * 2 + 10;
   const gridTop = SH - bottomPad - puH - gridH - 8;
-  const mapTop = dotsY + 34;
+  const mapTop = dotsY + 40;
   const mapBottom = gridTop - 10;
   const box: Box = useMemo(() => ({ fx: SW / 2, fy: (mapTop + mapBottom) / 2, fw: W * 0.86, fh: (mapBottom - mapTop) * 0.92, W: SW }), [SW, W, mapTop, mapBottom]);
 
@@ -66,7 +92,9 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
   const [states, setStates] = useState<ButtonState[]>(['idle', 'idle', 'idle', 'idle']);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [combo, setCombo] = useState(0);
-  const [secondsLeft, setSecondsLeft] = useState(quiz.timer);
+  // the countdown number changes every second: it lives in its own little store so only the timer re-renders
+  const seconds = useMemo(() => createTicker(initialQuiz.timer), [initialQuiz]);
+  const setSecondsLeft = seconds.set;
   const [frozen, setFrozen] = useState(false);
   const [usedFifty, setUsedFifty] = useState(false);
   const [lives, setLives] = useState<number>(balance.survival.lives);
@@ -75,19 +103,21 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
   const [scorePop, setScorePop] = useState<{ v: number; k: number } | null>(null);
   const [teach, setTeach] = useState<PowerupId | null>(null);
   const [secondChanceUsedRound, setSecondChanceUsedRound] = useState(0);
-  const [done, setDone] = useState<string[]>([]);
+  const done = useRef<string[]>([]); // answered this round: tinted on the map
+  const [lastDone, setLastDone] = useState<string | null>(null);
   const powerupsUsed = useRef(0);
   const startedAt = useRef(Date.now());
   const askStart = useRef(0);
   const timeLeftAtFreeze = useRef(0);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const tickTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const survivalUsed = useRef(new Set<string>());
 
   const q: Question | undefined = quiz.questions[idx];
   const item = q ? itemById(q.itemId) : null;
   const isFlagQ = q?.type === 'flag';
   const isPickFlag = q?.type === 'name_to_flag';
+  const canZoom = !!q && !isFlagQ && !isPickFlag;
   const scene = q?.scene ?? 'world';
   const topic = scene === 'usa' ? 'usa' : 'all';
 
@@ -96,20 +126,81 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
   const camFrom = useSharedValue<Cam>(startCam);
   const camTo = useSharedValue<Cam>(startCam);
   const camProgress = useSharedValue(1);
-  const cam = useDerivedValue(() => zoomAt(camFrom.value, camTo.value, easeInOut(camProgress.value), M.zoomCurve));
+  // the game camera; the player's pinch zoom sits on top of it (useMapZoom) and is what the map draws
+  const baseCam = useDerivedValue(() => zoomAt(camFrom.value, camTo.value, easeInOut(camProgress.value), M.zoomCurve));
+  const zoomOn = useSharedValue(false);
+  const zoomMaxW = useSharedValue(WRAP);
+  const firstGreen = useSharedValue(1);
+  const secondMode = useSharedValue(0); // 0 orange, 1 orange -> green on reveal, 2 hidden until the reveal, then green
+  // ---- the map's images (see map/raster.ts): the place the camera left and the place it is at or flying to.
+  // Painted on this thread, so a frame only ever moves images.
+  // `zoom`: a sharper image of where the player zoomed in or out to, painted when the fingers stop
+  const stops = useRef<{ under: Stop | null; over: Stop | null; zoom: Layer | null }>({ under: null, over: null, zoom: null });
+  const [layers, setLayers] = useState<ShownLayer[]>([]);
+  const showStops = useCallback(() => {
+    const { under, over, zoom: z } = stops.current;
+    const leaving = (l: Layer | null | undefined) => (l ? { ...l, leaving: true } : null);
+    setLayers([leaving(under?.around), over?.around, leaving(under?.view), over?.view, z].filter((l): l is ShownLayer => !!l));
+  }, []);
+  const specFor = useCallback((c: Cam, sc: Scene, doneIds: string[] = done.current): ViewSpec => ({
+    scene: sc, topic: sc === 'usa' ? 'usa' : 'all', theme, cam: c, box, width: SW, height: SH,
+    done: doneIds.filter((d) => (sc === 'usa') === d.startsWith('US-')),
+  }), [theme, box, SW, SH]);
+  useEffect(() => () => {
+    const st = stops.current;
+    retireStop(st.under);
+    retireStop(st.over);
+    retire(st.zoom);
+    dropAhead();
+  }, []);
+  const flying = useRef(0); // id of the camera move in progress, 0 at rest
+  const flightSeq = useRef(0);
+  const zoomRef = useRef<{ cam: { readonly value: Cam }; zoom: { readonly value: number } } | null>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // the player stopped zooming or dragging: paint what they now look at, at full sharpness
+  const onZoomSettle = useCallback(() => {
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+    settleTimer.current = setTimeout(() => {
+      const z = zoomRef.current;
+      const st = stops.current;
+      if (!z || !st.over || flying.current) return;
+      const old = st.zoom;
+      st.zoom = Math.abs(z.zoom.value - 1) > 0.05 ? renderView(specFor(z.cam.value, st.over.view.scene)) : null;
+      if (st.zoom || old) showStops();
+      retire(old);
+    }, 90);
+  }, [specFor, showStops]);
+  useEffect(() => () => {
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+  }, []);
+  const { cam, gesture: zoomGesture, reset: resetZoom, toggle: toggleZoom, zoom } = useMapZoom({ base: baseCam, box, H: SH, enabled: zoomOn, maxW: zoomMaxW, onSettle: onZoomSettle });
+  zoomRef.current = { cam, zoom };
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => {
+    zoomOn.value = phase === 'ask' && canZoom;
+  }, [phase, canZoom, zoomOn]);
+  useEffect(() => {
+    zoomMaxW.value = scene === 'usa' ? neutralCam('usa').w * 1.6 : WRAP;
+  }, [scene, zoomMaxW]);
+  useAnimatedReaction(() => zoom.value > 1.2 || zoom.value < 0.9, (now, before) => {
+    if (now !== before) runOnJS(setZoomed)(now);
+  });
+  const moving = useDerivedValue(() => (camProgress.value < 1 ? 1 : 0));
   const reveal = useSharedValue(0);
   const targetAlpha = useSharedValue(0);
+  const reveal1 = useDerivedValue(() => reveal.value * firstGreen.value);
+  const t2Reveal = useDerivedValue(() => (secondMode.value === 0 ? 0 : secondMode.value === 2 ? 1 : reveal.value));
+  const t2Alpha = useDerivedValue(() => (secondMode.value === 2 ? reveal.value : targetAlpha.value));
   const dim = useSharedValue(0);
   const flagSmall = useSharedValue(0);
   const timerP = useSharedValue(1);
-  const [wrap, setWrap] = useState(true);
-  const [view, setView] = useState<[number, number, number, number] | null>(null);
   const prevScene = useRef(initialQuiz.questions[0]?.scene ?? 'world');
 
+  // parse the map detail around every question of this round in the background, in small slices
   useEffect(() => {
-    warmScene('world', 'all');
-    if (quiz.questions.some((x) => x.scene === 'usa')) warmScene('usa', 'usa');
-  }, [quiz]);
+    const views = quiz.questions.filter((x) => x.type !== 'flag' && x.type !== 'name_to_flag').map((x) => ({ scene: x.scene, cam: camFor(x, box) }));
+    warmViews(views, box, SH);
+  }, [quiz, box, SH]);
 
   const later = (ms: number, f: () => void) => {
     const h = setTimeout(f, ms);
@@ -118,32 +209,76 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
   const clearAll = () => {
     timers.current.forEach(clearTimeout);
     timers.current = [];
-    if (tickTimer.current) clearInterval(tickTimer.current);
+    if (tickTimer.current) clearTimeout(tickTimer.current);
     tickTimer.current = null;
   };
   useEffect(() => clearAll, []);
 
 
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const landing = useRef<(() => void) | undefined>(undefined);
+  const landed = useCallback((id: number) => {
+    if (flying.current !== id) return;
+    flying.current = 0;
+    // the screen is now inside the new place's image: the one the camera left is no longer seen
+    const st = stops.current;
+    if (st.under) {
+      retireStop(st.under);
+      st.under = null;
+      showStops();
+    }
+    landing.current?.();
+  }, [showStops]);
+
   const flyTo = useCallback((to: Cam, ms: number, onEnd?: () => void) => {
-    const from = cam.value;
+    const from = baseCam.value;
     const target = unwrapTowards(from, to, scene);
-    setWrap(scene === 'world' && needsWrap([from, target, { ...target, w: Math.max(from.w, target.w) * 1.6 }], box, SH));
+    // The image of where the camera is going was painted ahead, during the reveal. If it was not (the first
+    // question, a skipped reveal), the camera starts anyway and the image is painted while it flies: painting is
+    // on this thread and the camera on the drawing thread, so nobody waits. Until it arrives the world image shows.
+    const st = stops.current;
+    const spec = specFor(target, scene);
+    const id = ++flightSeq.current;
+    retireStop(st.under);
+    retire(st.zoom);
+    if (hasAhead(spec)) stops.current = { under: st.over, over: takeStop(spec), zoom: null };
+    else {
+      stops.current = { under: st.over, over: null, zoom: null };
+      setTimeout(() => {
+        if (flightSeq.current !== id || !alive.current) return;
+        stops.current = { ...stops.current, over: takeStop(spec) };
+        showStops();
+      }, 30);
+    }
+    showStops();
+    flying.current = id;
+    landing.current = onEnd;
     camFrom.value = from;
     camTo.value = target;
-    // the area the camera ends on, with margin: fine map detail is built for it
-    const sc = box.W / target.w;
-    const m = 0.6 / sc * box.W;
-    setView([target.ux - box.fx / sc - m, target.uy - box.fy / sc - m, target.ux + (box.W - box.fx) / sc + m, target.uy + (SH - box.fy) / sc + m]);
     camProgress.value = 0;
     camProgress.value = withTiming(1, { duration: ms, easing: Easing.linear }, (fin) => {
-      if (fin && onEnd) runOnJS(onEnd)();
+      if (fin) runOnJS(landed)(id);
     });
-  }, [cam, camFrom, camTo, camProgress, scene, box, SH]);
+  }, [baseCam, camFrom, camTo, camProgress, scene, specFor, showStops, landed]);
+
+  /** Paint the image for a camera position before it is needed, at a moment nothing else happens. */
+  const paintAhead = (c: Cam, sc: Scene, doneIds?: string[]) => {
+    if (phaseRef.current === 'done') return;
+    prerenderStop(specFor(c, sc, doneIds));
+  };
 
   // ---- question start
   useEffect(() => {
     if (!q || !item) return;
     clearAll();
+    zoomOn.value = false;
+    resetZoom();
     setPhase('fly');
     setStates(['idle', 'idle', 'idle', 'idle']);
     setFrozen(false);
@@ -153,6 +288,9 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
     timerP.value = 1;
     reveal.value = 0;
     flagSmall.value = 0;
+    // which highlighted place turns green on the reveal: the first, the second, or (borders) the second appears green
+    firstGreen.value = q.type === 'bigger' ? (q.answer === 0 ? 1 : 0) : q.type === 'borders' ? 0 : 1;
+    secondMode.value = q.type === 'bigger' ? (q.answer === 1 ? 1 : 0) : q.type === 'borders' ? 2 : 0;
     if (prevScene.current !== scene) {
       // different map (world <-> USA): start from a wide view of the new map instead of flying across projections
       const w = widen(neutralCam(scene), 1.4);
@@ -161,14 +299,14 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
       camProgress.value = 1;
       prevScene.current = scene;
     }
-    const prevCam = cam.value;
+    const prevCam = baseCam.value;
     let to: Cam;
     if (isFlagQ || isPickFlag) {
       to = neutralCam('world');
       targetAlpha.value = withTiming(0, { duration: 150 });
       dim.value = withTiming(isFlagQ ? 1 : 0.6, { duration: 250 });
     } else {
-      to = frameItem(item, scene, box);
+      to = camFor(q, box);
       targetAlpha.value = 0;
       dim.value = withTiming(0, { duration: 200 });
     }
@@ -189,7 +327,7 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
     const taught = useGame.getState().save.taught;
     const hardish = qq.tier === 'medium' || qq.tier === 'hard' || qq.tier === 'very_hard';
     const T = balance.powerupTeachAtLevel;
-    if (!taught.fiftyFifty && lv >= T.fiftyFifty && hardish) return 'fiftyFifty';
+    if (!taught.fiftyFifty && lv >= T.fiftyFifty && hardish && qq.options.length === 4) return 'fiftyFifty';
     if (!taught.freeze && lv >= T.freeze && hardish) return 'freeze';
     if (!taught.skip && lv >= T.skip && hardish && quiz.mode !== 'survival') return 'skip';
     return null;
@@ -201,6 +339,8 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
     for (let i = 0; i < 4; i++) later(i * 60, () => play('pop'));
     askStart.current = Date.now();
     runTimer(quiz.timer * 1000);
+    // a flag question flies to its country on the reveal: paint that view now, while the player thinks
+    if (q && item && (isFlagQ || isPickFlag)) later(320, () => paintAhead(frameItem(item, scene, box, M.flagTargetFill, M.minKm.flag), scene, [...done.current, q.itemId]));
     if (idx === 0) analytics.log(quiz.mode === 'first' ? 'tutorial_round_start' : 'round_start', { mode: quiz.mode, level: quiz.levelId ?? null });
   };
 
@@ -210,29 +350,29 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
     timerP.value = withTiming(0, { duration: ms, easing: Easing.linear });
     const end = Date.now() + ms;
     timerEnd.current = end;
-    let lastBeat = 0;
-    let lastShown = -1;
-    let beatN = 0;
-    if (tickTimer.current) clearInterval(tickTimer.current);
-    tickTimer.current = setInterval(() => {
+    // The clock is scheduled on its own beats, not polled: a tick exactly when the number changes (10, 9, 8 ...),
+    // and in the last seconds a tock half-way between. Each timeout aims at the next beat from the true end time,
+    // so a late timer never pushes the following beats back.
+    if (tickTimer.current) clearTimeout(tickTimer.current);
+    const fastAt = balance.round.tickTockFastAt * 1000;
+    const beat = () => {
       const left = end - Date.now();
-      const sec = Math.ceil(left / 1000);
-      if (sec !== lastShown) {
-        lastShown = sec;
-        setSecondsLeft(sec);
-      }
-      const fast = left <= balance.round.tickTockFastAt * 1000;
-      const every = fast ? 250 : 500;
-      if (Date.now() - lastBeat >= every) {
-        lastBeat = Date.now();
-        play(beatN++ % 2 ? 'tock' : 'tick');
-      }
-      if (left <= 0) {
-        if (tickTimer.current) clearInterval(tickTimer.current);
+      if (left <= 30) {
         tickTimer.current = null;
+        setSecondsLeft(0);
         answer(null);
+        return;
       }
-    }, 100);
+      const sec = Math.ceil(left / 1000);
+      setSecondsLeft(sec);
+      // sound only on a beat (after a pause or freeze the first call can fall between beats)
+      if (Math.abs(left - Math.round(left / 1000) * 1000) < 120) play('tick');
+      else if (left <= fastAt + 120 && Math.abs(left - Math.round(left / 500) * 500) < 120) play('tock');
+      const step = left - 20 <= fastAt ? 500 : 1000;
+      const next = Math.floor((left - 20) / step) * step; // the time left at the next beat
+      tickTimer.current = setTimeout(beat, Math.max(16, end - next - Date.now()));
+    };
+    beat();
   };
 
   const [paused, setPaused] = useState(false);
@@ -257,7 +397,7 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
   };
 
   const stopTimer = () => {
-    if (tickTimer.current) clearInterval(tickTimer.current);
+    if (tickTimer.current) clearTimeout(tickTimer.current);
     tickTimer.current = null;
     cancelAnimation(timerP);
   };
@@ -305,7 +445,8 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
     const a: Answer = { itemId: q.itemId, type: q.type, scene: q.scene, tier: q.tier, correct: right, chosen: k, timeMs: ms, score: sc, combo: newCombo, skipped };
     setAnswers((prev) => [...prev, a]);
     analytics.log('question_answered', { mode: quiz.mode, type: q.type, item_id: q.itemId, tier: q.tier, correct: right, time_ms: ms, chosen_id: k === null ? null : q.options[k] });
-    setDone((d) => [...d, q.itemId]);
+    done.current = [...done.current, q.itemId];
+    setLastDone(q.itemId);
     // reveal on the map: the right area turns green (on a miss too: a miss always teaches the answer)
     reveal.value = withTiming(1, { duration: 250 });
     if (isFlagQ || isPickFlag) {
@@ -326,6 +467,9 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
     const dbgHold = (globalThis as unknown as { __mapDebug?: { holdMs?: number } }).__mapDebug?.holdMs;
     const hold = dbgHold ?? (right ? motion.revealHold : motion.wrongHold);
     later(hold, () => next(livesLeft));
+    // paint the next question's view while this answer is on screen, so the camera can leave without a pause
+    const nq = quiz.questions[idx + 1];
+    if (nq && !(quiz.mode === 'survival' && livesLeft <= 0)) later(isFlagQ || isPickFlag ? 700 : 320, () => paintAhead(camFor(nq, box), nq.scene));
   };
 
   const phaseRef = useRef<Phase>('fly');
@@ -427,10 +571,7 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
     const s = useGame.getState().save;
     const free = teach === id;
     if (id === 'fiftyFifty' && usedFifty) return;
-    if (!free && s.powerups[id] <= 0) {
-      router.push('/shop');
-      return;
-    }
+    if (!free && s.powerups[id] <= 0) return;
     powerupsUsed.current += 1;
     update((st) => {
       const after = free ? st : spendPowerup(st, id) ?? st;
@@ -464,50 +605,71 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
     });
   };
 
-  const doneHere = useMemo(() => done.filter((d) => (scene === 'usa') === d.startsWith('US-')), [done, scene]);
+  // one text size for all four answers: a long name shrinks every answer, so the four always look the same
+  const btnW = (W - 24 - 84) / 2;
+  const answerFonts = useMemo(() => {
+    if (!q || isPickFlag) return [0, 1, 2, 3].map(() => ({ size: type.body, lines: 1 }));
+    const tw = answerTextWidth(btnW);
+    const names = q.options.map((o) => upper(optionLabel(o, q.type)));
+    // Poppins Bold capitals are about 0.78 em wide (0.7 was too hopeful: KYRGYZSTAN broke mid-word)
+    const fits = names.map((n) => fitSize(n, type.body, tw, 12, 0.78));
+    // one size for all four (never below 12); names with spaces may wrap to two lines at that size
+    const common = Math.max(12, Math.min(...fits.map((f) => f.size)));
+    const lines = Math.min(2, Math.max(...fits.map((f) => f.lines)));
+    // a single word is always one line: it can never break mid-word, and if it is still too wide the text
+    // shrinks itself to fit (adjustsFontSizeToFit), without touching the other three
+    return names.map((n) => {
+      if (n.includes(' ')) return { size: common, lines };
+      const own = Math.floor(tw / (n.length * 0.78));
+      return { size: Math.max(9, Math.min(common, own)), lines: 1 };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q?.itemId, idx, btnW]);
 
   // automated play sessions (web only) read the current question here
   if (typeof document !== 'undefined') (globalThis as unknown as Record<string, unknown>).__round = { idx, phase, answer: q?.answer, mode: quiz.mode, n: quiz.questions.length, states };
 
   // ---- render
   const results = quiz.mode === 'survival' ? [] : quiz.questions.map((_, i) => (answers[i] ? answers[i].correct : null));
-  const title = scene === 'usa' ? t('q_state') : isFlagQ ? t('q_flag') : isPickFlag ? t('q_pick_flag') : t('q_country');
-  const chips = [upper(t(`topic_${scene === 'usa' ? 'usa' : quiz.topicLabel}` as never))];
+  const title = q?.type === 'capital' ? t('q_capital', { name: upper(itemName(q.itemId)) })
+    : q?.type === 'bigger' ? t('q_bigger')
+    : q?.type === 'borders' ? t('q_borders', { name: upper(itemName(q.subjectId ?? q.itemId)) })
+    : scene === 'usa' ? t('q_state') : isFlagQ ? t('q_flag') : isPickFlag ? t('q_pick_flag') : t('q_country');
   const tierChip = quiz.mode === 'daily' ? 'mixed' : quiz.mode === 'survival' ? q?.tier : quiz.tierLabel === 'boss' ? undefined : quiz.tierLabel;
-  const s = save;
   const offerSecond = phase === 'offer' && quiz.mode !== 'survival';
   const offerContinue = phase === 'offer' && quiz.mode === 'survival' && lives <= 0;
-  const btnW = (W - 24 - 84 - 12) / 2;
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      <MapCanvas width={SW} height={SH} box={box} scene={scene} topic={topic} cam={cam} targetId={q?.itemId ?? null} reveal={reveal}
-        targetAlpha={targetAlpha} dim={dim} done={doneHere} wrap={wrap} theme={theme} view={view} />
+      <MapCanvas width={SW} height={SH} box={box} scene={scene} topic={topic} cam={cam} targetId={q ? targetOf(q) : null} reveal={reveal1}
+        target2Id={q ? secondOf(q) : null} t2Alpha={t2Alpha} t2Reveal={t2Reveal}
+        targetAlpha={targetAlpha} dim={dim} theme={theme} layers={layers} lastDone={lastDone} moving={moving} />
       <Pressable style={StyleSheet.absoluteFill} onPress={skipWait} testID="skip-area" />
+      {/* pinch (in and out) / drag / double-tap while a map question is open */}
+      {phase === 'ask' && canZoom ? (
+        <GestureDetector gesture={zoomGesture}>
+          <View style={StyleSheet.absoluteFill} testID="zoom-area" />
+        </GestureDetector>
+      ) : null}
 
       {/* header */}
       <View style={[st.col, { top, width: W, left: (SW - W) / 2 }]} pointerEvents="box-none">
-        <TitleCard title={title} chips={quiz.tierLabel === 'boss' ? [...chips, t('tier_boss')] : chips} tier={tierChip} />
+        <TitleCard title={title} />
         <View style={{ height: 8 }} />
         {quiz.mode === 'survival' ? (
           <View style={st.lives}>
             {Array.from({ length: balance.survival.lives }, (_, i) => (
-              <T key={i} size={20}>{i < lives ? '❤️' : '🤍'}</T>
+              <Icon key={i} name={i < lives ? 'heart' : 'heart-outline'} size={24} color={colors.heart} />
             ))}
-            <T size={14} weight="black" color={colors.ink}>{`  ${answers.filter((a) => a.correct).length}`}</T>
+            <View style={[st.survivalCount, shadow.soft]}><Icon name="check-bold" size={16} color={colors.correct} /><T size={type.label} weight="black">{String(answers.filter((a) => a.correct).length)}</T></View>
           </View>
         ) : (
-          <ProgressDots total={quiz.questions.length} index={idx} results={results} />
+          <ProgressDots total={quiz.questions.length} index={idx} results={results} tier={quiz.tierLabel === 'boss' ? 'boss' : tierChip} />
         )}
       </View>
-      <Press onPress={pause} style={[st.close, { top: top + 4, right: (SW - W) / 2 + 4 }]} testID="pause">
-        <View style={[st.closeInner, shadow.soft]}><T size={13} weight="black" color={colors.inkSoft}>⚙</T></View>
+      <Press onPress={pause} style={[st.close, { top: top + 6, right: (SW - W) / 2 + 20 }]} testID="pause" hitSlop={10}>
+        <View style={st.closeInner}><Icon name="pause" size={22} color={colors.inkSoft} /></View>
       </Press>
-      {quiz.mode !== 'first' ? (
-        <Press onPress={pause} style={[st.close, { top: top + 4, left: (SW - W) / 2 + 4 }]} testID="quit">
-          <View style={[st.closeInner, shadow.soft]}><T size={14} weight="black" color={colors.inkSoft}>✕</T></View>
-        </Press>
-      ) : null}
 
       {/* flag card */}
       {(isFlagQ) && q ? (
@@ -517,43 +679,57 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
       ) : null}
       {isPickFlag && q ? (
         <View style={[st.flagWrap, { top: (mapTop + mapBottom) / 2 - 40 }]} pointerEvents="none">
-          <View style={[st.namePrompt, shadow.card]}><T size={22} weight="black" center>{upper(itemName(q.itemId))}</T></View>
+          <View style={[st.namePrompt, shadow.card]}><T size={type.title} weight="black" center>{upper(itemName(q.itemId))}</T></View>
         </View>
       ) : null}
 
       {/* answer pill + combo + score pop */}
       <View style={[st.pillWrap, { top: mapTop + 4 }]} pointerEvents="none">
-        <AnswerPill name={q ? itemName(q.itemId) : ''} correct={answers[idx]?.correct ?? true} visible={phase === 'reveal' && !!answers[idx]} flagId={q && q.scene === 'world' && q.type === 'map' ? q.itemId : undefined} />
+        <AnswerPill name={q ? revealText(q) : ''} correct={answers[idx]?.correct ?? true} visible={phase === 'reveal' && !!answers[idx]} flagId={q && q.scene === 'world' && q.type !== 'flag' && q.type !== 'name_to_flag' ? q.itemId : undefined} />
+        {q?.type === 'bigger' && q.trap && phase === 'reveal' ? (
+          <PopIn delay={250} style={[st.trapNote, shadow.soft]}><Icon name="lightbulb-on" size={16} color={colors.gold} /><T size={type.caption} weight="bold" lines={2} style={{ flexShrink: 1 }}>{t('bigger_trap')}</T></PopIn>
+        ) : null}
       </View>
       <View style={[st.comboWrap, { top: mapTop + 56, right: (SW - W) / 2 + 52 }]} pointerEvents="none">
         <ComboBadge combo={combo} />
       </View>
       {scorePop ? <ScorePop key={scorePop.k} value={scorePop.v} combo={combo} y={gridTop - 40} /> : null}
       {hint && phase === 'ask' ? (
-        <View style={[st.hint, { top: gridTop - 44 }]} pointerEvents="none"><T size={15} weight="bold" color={colors.ink}>{t('hint_first')}</T></View>
+        <View style={[st.hint, { top: gridTop - 44 }]} pointerEvents="none"><T size={type.body} weight="bold" color={colors.ink}>{t('hint_first')}</T></View>
       ) : null}
 
       {/* answers 2x2 with the timer between them, like the videos */}
       {q ? (
         <View style={[st.grid, { top: gridTop, left: (SW - W) / 2 + 12, width: W - 24 }]}>
-          {[0, 1].map((row) => (
+          {(q.options.length === 2 ? [0] : [0, 1]).map((row) => (
             <View key={row} style={st.row}>
               {[0, 1].map((col) => {
                 const i = row * 2 + col;
                 return (
                   <View key={col} style={{ width: btnW }}>
-                    <AnswerButton letter={LETTERS[i]} label={itemName(q.options[i])} flagId={isPickFlag ? q.options[i] : undefined}
-                      state={states[i]} index={i} revealKey={phase === 'fly' ? `${idx}-fly` : `${idx}`} disabled={phase !== 'ask'} skin={s.cosmetics.buttonStyle}
-                      onPress={() => answer(i)} testID={`answer-${i}`} width={btnW} />
+                    <AnswerButton letter={LETTERS[i]} label={optionLabel(q.options[i], q.type)} flagId={isPickFlag ? q.options[i] : undefined}
+                      state={states[i]} index={i} revealKey={phase === 'fly' ? `${idx}-fly` : `${idx}`} disabled={phase !== 'ask'} skin={buttonStyle}
+                      onPress={() => answer(i)} testID={`answer-${i}`} width={btnW} fontSize={answerFonts[i].size} lines={answerFonts[i].lines}
+                      badgeColor={q.type === 'bigger' ? (i === 0 ? theme.target : SECOND.fill) : undefined} />
                   </View>
                 );
-              }).reduce<React.ReactNode[]>((acc, el, j) => (j === 1 ? [...acc, <View key="gap" style={{ width: 84 + 12 }} />, el] : [...acc, el]), [])}
+              }).reduce<React.ReactNode[]>((acc, el, j) => (j === 1 ? [...acc, <View key="gap" style={{ width: 84 }} />, el] : [...acc, el]), [])}
             </View>
           ))}
           <View style={[st.timer, { left: (W - 24) / 2 - 38 }]} pointerEvents="none">
-            {!(globalThis as unknown as { __mapDebug?: Record<string, boolean> }).__mapDebug?.noTimer ? <TimerRing progress={timerP} secondsLeft={secondsLeft} frozen={frozen} /> : null}
+            {!(globalThis as unknown as { __mapDebug?: Record<string, boolean> }).__mapDebug?.noTimer ? <TimerRing progress={timerP} seconds={seconds} frozen={frozen} /> : null}
           </View>
         </View>
+      ) : null}
+
+
+      {/* magnifier: zoom on the target with one thumb (pinch and double-tap work too) */}
+      {canZoom && (phase === 'ask' || zoomed) ? (
+        <Press onPress={() => toggleZoom()} style={[st.zoomBtn, { top: gridTop - 58, right: (SW - W) / 2 + 14 }]} testID="zoom" scaleTo={0.88}>
+          <View style={[st.zoomInner, zoomed && { backgroundColor: colors.accent }]}>
+            <Icon name={zoomed ? 'magnify-minus' : 'magnify-plus'} size={26} color={zoomed ? colors.white : colors.accent} />
+          </View>
+        </Press>
       ) : null}
 
       {/* power-ups */}
@@ -562,10 +738,11 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
           {(['fiftyFifty', 'freeze', 'skip'] as PowerupId[]).map((id) => {
             const notHere = id === 'skip' && (quiz.mode === 'daily' || quiz.mode === 'survival');
             if (notHere) return null;
+            if (powerups[id] <= 0 && teach !== id) return null;
             return (
-              <PowerupButton key={id} icon={id === 'fiftyFifty' ? '½' : id === 'freeze' ? '❄️' : '⏭️'} label={t(`pu_${id}` as never)}
-                count={s.powerups[id]} free={teach === id} highlight={teach === id}
-                disabled={phase !== 'ask' || (id === 'fiftyFifty' && usedFifty) || (id === 'freeze' && frozen)}
+              <PowerupButton key={id} icon={ICONS[id]} label={t(`pu_${id}` as never)}
+                count={powerups[id]} free={teach === id} highlight={teach === id}
+                disabled={phase !== 'ask' || (id === 'fiftyFifty' && (usedFifty || (q?.options.length ?? 4) < 4)) || (id === 'freeze' && frozen)}
                 onPress={() => usePU(id)} testID={`pu-${id}`} />
             );
           })}
@@ -573,15 +750,15 @@ export function PlayScreen({ quiz: initialQuiz, onDone, onQuit }: { quiz: QuizDe
       ) : null}
       {teach && phase === 'ask' ? (
         <View style={[st.teach, { top: gridTop - 40 }]} pointerEvents="none">
-          <View style={[st.teachBubble, shadow.card]}><T size={13} weight="bold" color={colors.white}>{t(`pu_teach_${teach}` as never)}</T></View>
+          <View style={[st.teachBubble, shadow.card]}><T size={type.label} weight="bold" color={colors.white}>{t(`pu_teach_${teach}` as never)}</T></View>
         </View>
       ) : null}
 
       {offerSecond ? (
-        <SecondChanceSheet onPick={onSecondChance} items={s.powerups.secondChance} free={!s.taught.secondChance && s.level >= balance.powerupTeachAtLevel.secondChance}
+        <SecondChanceSheet onPick={onSecondChance} items={powerups.secondChance} free={!secondChanceTaught && playerLevel >= balance.powerupTeachAtLevel.secondChance}
           adOk={secondChanceUsedRound < balance.ads.rewardedSecondChancePerRound && ads.rewardedReady() && !useGame.getState().session.firstSession} />
       ) : null}
-      {paused ? <PauseSheet onResume={resume} onQuit={quiz.mode === 'first' ? undefined : onQuit} /> : null}
+      {paused ? <PauseSheet onResume={resume} onQuit={onQuit} /> : null}
       {offerContinue ? <SecondChanceSheet survival onPick={(h) => onContinue(h === 'ad')} items={0} free={false} adOk /> : null}
     </View>
   );
@@ -600,8 +777,8 @@ function ScorePop({ value, combo, y }: { value: number; combo: number; y: number
   }));
   return (
     <Animated.View style={[st.scorePop, { top: y }, a]} pointerEvents="none">
-      <T size={combo >= 3 ? 30 : 24} weight="black" color={combo >= 5 ? colors.flame : colors.correct} style={st.scoreShadow}>{`+${value}`}</T>
-      {combo >= 2 ? <T size={13} weight="black" color={colors.ink}>{`x${comboMultiplier(combo)}`}</T> : null}
+      <T size={combo >= 3 ? type.display : type.title + 4} weight="black" color={combo >= 5 ? colors.flame : colors.correct} style={st.scoreShadow}>{`+${value}`}</T>
+      {combo >= 2 ? <T size={type.label} weight="black" color={colors.ink}>{`x${comboMultiplier(combo)}`}</T> : null}
     </Animated.View>
   );
 }
@@ -609,8 +786,12 @@ function ScorePop({ value, combo, y }: { value: number; combo: number; y: number
 const make_st = (colors: Palette) => StyleSheet.create({
   col: { position: 'absolute', paddingHorizontal: 12 },
   lives: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  survivalCount: { flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 8, backgroundColor: colors.surface, borderRadius: radius.pill, paddingHorizontal: 10, height: 28 },
   close: { position: 'absolute', zIndex: 5 },
-  closeInner: { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  trapNote: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.surface, borderRadius: radius.md, paddingHorizontal: 10, paddingVertical: 6, marginTop: 6, maxWidth: 320 },
+  zoomBtn: { position: 'absolute', zIndex: 4 },
+  zoomInner: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'rgba(15,23,42,0.16)' },
+  closeInner: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   flagWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   namePrompt: { backgroundColor: colors.surface, borderRadius: radius.xl, paddingHorizontal: 22, paddingVertical: 14, maxWidth: '86%' },
   pillWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },

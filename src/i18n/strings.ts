@@ -7,6 +7,11 @@ const en = {
   q_state: 'WHAT STATE IS THIS?',
   q_flag: 'WHAT FLAG IS THIS?',
   q_pick_flag: 'WHICH FLAG IS IT?',
+  q_capital: 'CAPITAL OF {name}?',
+  q_bigger: 'WHICH IS BIGGER?',
+  q_borders: 'WHICH ONE BORDERS {name}?',
+  borders_reveal: '{a} borders {b}',
+  bigger_trap: 'This map stretches places far from the equator, so they look bigger than they are.',
   hint_first: 'Tap the right answer!',
   tap_to_continue: 'Tap to continue',
   timeout: "Time's up!",
@@ -51,10 +56,13 @@ const en = {
   home: 'Home',
   share: 'Share',
   double_coins: 'Double coins',
+  double_short: '2× coins',
   watch_ad: 'Watch ad',
-  near_miss_stars: '{n} more right for {stars} ★',
-  near_miss_one: '1 more right answer for {stars} ★',
+  near_miss_stars: '{n} more right for {stars} stars',
+  near_miss_one: '1 more right answer for {stars} stars',
   new_cards: 'New Atlas cards',
+  new_tag: 'NEW',
+  copied: 'Copied',
   mastery_up: 'Mastery up',
   missions: 'Missions',
   heart_lost: '−1 heart',
@@ -103,6 +111,62 @@ const en = {
   shop: 'Shop',
   settings: 'Settings',
   free_coins: 'Free coins',
+  free_short: 'Free',
+  today: 'Today',
+  topic_capitals: 'CAPITALS',
+  qt_world_capitals: 'World capitals',
+  qt_europe_capitals: 'Europe capitals',
+  qt_usa_capitals: 'US state capitals',
+  chapter_capitals_1: 'Capital Cities',
+  chapter_usa_capitals: 'State Capitals',
+  chapter_neighbours: 'Neighbours',
+  qt_world_bigger: 'Which is bigger?',
+  qt_world_borders: 'World neighbours',
+  qt_usa_borders: 'US neighbours',
+  day_n: 'Day {n}',
+  ms_correct_answers: 'Right answers',
+  ms_correct_answers_big: 'Right answers',
+  ms_play_rounds: 'Rounds',
+  ms_three_stars: '3-star level',
+  ms_combo: 'Combo',
+  ms_discover: 'New cards',
+  ms_flags_right: 'Flags',
+  ms_daily_challenge: 'Daily',
+  ms_journey_levels: 'Levels',
+  ms_quick_rounds: 'Quick Play',
+  ms_survival_correct: 'Survival',
+  modes: 'Modes',
+  play_short: 'Play',
+  summary_cards: '{n} new cards',
+  free_coins_row: 'Watch a short video · {n} left today',
+  free_coins_body: 'Watch a short video and get {n} coins. Spend coins in the shop on power-ups and map themes.',
+  free_coins_left: '{n} of {max} left today',
+  free_coins_none: 'All used today. New ones tomorrow.',
+  free_coins_unavailable: 'No video right now. Try again in a bit.',
+  watch_video: 'Watch video',
+  watch_short: 'Watch',
+  daily_short: 'Daily',
+  missions_short: 'Missions',
+  reward_short: 'Rewards',
+  streak_short: 'Streak',
+  offer_short: 'Offer',
+  journey_short: 'Journey',
+  quick_short: 'Quick',
+  survival_short: 'Survival',
+  lv_short: 'LV {n}',
+  missions_reset: 'New missions in {time}',
+  daily_challenge_desc: 'The same 10 questions for every player today. One try.',
+  daily_play: 'Play today\'s quiz',
+  streak_info: 'Play at least one round every day. Miss a day and the streak starts over.',
+  streak_freezes: 'Streak Freezes: {n}',
+  streak_freeze_info: 'A Streak Freeze saves the streak on a day you miss.',
+  level_title: 'Level {n}',
+  level_info: 'Earn XP with every right answer. Every level gives a reward.',
+  coming_rewards: 'Coming rewards',
+  xp_to_go: '{xp} XP to go',
+  level_short: 'Level {n}',
+  boss_level: 'Boss level',
+  chapter_stars: '{have}/{max} stars',
   login_title: 'Daily reward',
   login_day: 'Day {n}',
   claim: 'Claim',
@@ -120,11 +184,42 @@ const en = {
   mission_quick_rounds: 'Play {n} Quick Play rounds',
   mission_survival_correct: 'Get {n} right in Survival',
   goal_level: 'Level {n} in {xp} XP',
-  goal_chapter: '{n} ★ to open {chapter}',
+  goal_chapter: '{n} more stars open {chapter}',
   goal_boss: 'Beat the boss to go on',
   goal_atlas: '{have}/{total} {region}',
   // journey
   chapter: 'Chapter {n}',
+  // the Journey (world-wide, mixed)
+  chapter_first_steps: 'First Steps',
+  chapter_around_world: 'Around the World',
+  chapter_capital_cities: 'Capital Cities',
+  chapter_size_matters: 'Size Matters',
+  chapter_good_neighbours: 'Good Neighbours',
+  chapter_pathfinder: 'Pathfinder',
+  chapter_wayfarer: 'Wayfarer',
+  chapter_trailblazer: 'Trailblazer',
+  chapter_mapmaker: 'Mapmaker',
+  chapter_world_expert: 'World Expert',
+  chapter_grand_tour: 'Grand Tour',
+  chapter_living_legend: 'Living Legend',
+  // packs
+  packs: 'Packs',
+  packs_desc: 'Go deeper: one place or one kind of question',
+  pack_europe: 'Europe',
+  pack_americas: 'Americas',
+  pack_usa_states: 'USA States',
+  pack_asia: 'Asia',
+  pack_flag_master: 'Flag Master',
+  pack_africa: 'Africa',
+  pack_usa_capitals: 'State Capitals',
+  pack_oceania: 'Oceania & Islands',
+  pack_capital_master: 'Capital Master',
+  pack_levels: '{n} levels',
+  pack_opens_at: 'Free at level {n}',
+  pack_open_now: 'Open now',
+  pack_opened: '{name} is open!',
+  pack_need_coins: 'Not enough coins yet',
+  teach_new: 'NEW',
   chapter_world_famous: 'World Famous',
   chapter_usa_1: 'USA States I',
   chapter_europe: 'Europe',
@@ -136,8 +231,10 @@ const en = {
   chapter_flags_2: 'World Flags II',
   chapter_oceania: 'Oceania & Islands',
   chapter_expert: 'Expert World',
-  locked_stars: 'Needs {n} ★',
+  locked_stars: 'Needs {n} stars',
   locked_boss: 'Beat the boss first',
+  locked_open_with: 'Opens at {n} stars · you have {have}',
+  chapter_back_to: 'Chapter {n}',
   boss: 'BOSS',
   hearts: 'Hearts',
   hearts_empty: 'Out of hearts',
@@ -204,6 +301,9 @@ const en = {
   shop_buttons: 'Button styles',
   shop_coins: 'Coin packs',
   shop_more: 'More',
+  shop_maps_short: 'Maps',
+  shop_buttons_short: 'Buttons',
+  shop_coins_short: 'Coins',
   streak_freeze: 'Streak Freeze',
   streak_freeze_desc: 'Saves your streak on a missed day (max {n})',
   heart_refill: 'Refill hearts',
@@ -234,6 +334,15 @@ const en = {
   btn_bubble: 'Bubble',
   btn_ink: 'Ink',
   btn_gold: 'Gold',
+  btn_mint: 'Mint',
+  btn_candy: 'Candy',
+  btn_ocean: 'Ocean',
+  btn_sunset: 'Sunset',
+  btn_neon: 'Neon',
+  btn_royal: 'Royal',
+  no_ads_days: '{n} days',
+  best_tag: 'BEST',
+  popular_tag: 'POPULAR',
   starter_only: 'Starter Pack',
   // settings
   settings_title: 'Settings',
@@ -243,6 +352,7 @@ const en = {
   notifications: 'Reminders',
   language: 'Language',
   appearance: 'Appearance',
+  show_fps: 'FPS counter',
   appearance_system: 'Auto',
   appearance_light: 'Light',
   appearance_dark: 'Dark',
@@ -308,12 +418,16 @@ export function currentLanguage(): string {
   return lang;
 }
 
+// Asked once: the phone's locale is a native call, and upper() runs for every capital-letter label on every render.
+let tag: string | null = null;
 export function languageTag(): string {
+  if (tag) return tag;
   try {
-    return getLocales()[0]?.languageTag ?? 'en-US';
+    tag = getLocales()[0]?.languageTag ?? 'en-US';
   } catch {
-    return 'en-US';
+    tag = 'en-US';
   }
+  return tag;
 }
 
 export function t(key: StringKey, vars?: Record<string, string | number>): string {
@@ -347,6 +461,13 @@ export function fmt(n: number, compact = false): string {
 }
 
 /** One timer formatter: 2h 05m, 4m 09s. */
+/** A country's size: "1.2M km²" or "244,000 km²". */
+export function fmtArea(km2: number): string {
+  if (km2 >= 1e6) return `${(km2 / 1e6).toFixed(1)}M km²`;
+  if (km2 < 1000) return `${fmt(Math.max(1, Math.round(km2)))} km²`;
+  return `${fmt(Math.round(km2 / 1000) * 1000)} km²`;
+}
+
 export function fmtTime(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
   const h = Math.floor(s / 3600);

@@ -1,6 +1,6 @@
 // Scoring and the end of a round: every reward is computed here (pure), the result screen only plays it.
 import { balance, softCap } from '../config/balance';
-import { CHAPTERS, LEVEL_BY_ID } from '../config/levels';
+import { groupNameKey, LEVEL_BY_ID } from '../config/levels';
 import { cardKindFor, newlyCompletedRegions, recordCorrect, type CardEvent } from './atlas';
 import { progressMissions, type MissionTick } from './daily';
 import { loseHeart } from './journey';
@@ -119,8 +119,7 @@ export function finishRound(s0: SaveState, inp: FinishInput): { state: SaveState
     }
     const lv = inp.levelId ? LEVEL_BY_ID[inp.levelId] : undefined;
     if (lv?.boss && prevStars === 0 && stars > 0) {
-      const ch = CHAPTERS[lv.chapterIndex];
-      const title = `chapter_${ch.id}`;
+      const title = groupNameKey(lv);
       chest = {
         kind: 'chapter',
         coins: rw.bossChestCoins + rw.chapterChestCoins,
@@ -128,9 +127,9 @@ export function finishRound(s0: SaveState, inp: FinishInput): { state: SaveState
         powerups: { fiftyFifty: 1, freeze: 1 },
         title,
       };
-      s.journey = { ...s.journey, bossesCleared: [...s.journey.bossesCleared, lv.id], chaptersCompleted: [...s.journey.chaptersCompleted, ch.id] };
+      s.journey = { ...s.journey, bossesCleared: [...s.journey.bossesCleared, lv.id], chaptersCompleted: [...s.journey.chaptersCompleted, lv.chapter] };
       s.powerups = { ...s.powerups, fiftyFifty: s.powerups.fiftyFifty + 1, freeze: s.powerups.freeze + 1 };
-      s.cosmetics = { ...s.cosmetics, titles: [...s.cosmetics.titles, title] };
+      s.cosmetics = { ...s.cosmetics, titles: [...new Set([...s.cosmetics.titles, title])] };
       add(coins, 'chest', chest.coins);
       add(xp, 'chest', chest.xp);
     }
@@ -195,7 +194,7 @@ export function finishRound(s0: SaveState, inp: FinishInput): { state: SaveState
   };
   const st = onRoundFinished(s, inp.day);
   s = st.state;
-  const flagsCorrect = ans.filter((a) => a.correct && a.type !== 'map').length;
+  const flagsCorrect = ans.filter((a) => a.correct && (a.type === 'flag' || a.type === 'name_to_flag')).length;
   const mp = progressMissions(s, { mode: inp.mode, correct: realCorrect, flagsCorrect, stars, maxCombo, newCards, levelPassed: isJourney && !failed });
   s = mp.state;
 

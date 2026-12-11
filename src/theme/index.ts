@@ -27,6 +27,7 @@ export const colors = {
   progressTodoEdge: '#94A3B8',
   disabled: '#CBD5E1',
   heart: '#EF4444',
+  badge: '#0F172A',       // count badges with white text: dark in both light and dark mode
 };
 
 export type Palette = typeof colors;
@@ -142,24 +143,35 @@ export const fontFiles = {
   'Poppins-SemiBold': require('../../assets/fonts/Poppins-SemiBold.ttf'),
 };
 
-/** Design sizes are for a 390-wide phone (the studio's 1080 canvas / 2.77). Use `S(n)` to scale. */
+/** Design sizes are for a 390-wide phone (the studio's 1080 canvas / 2.77). */
 export const radius = { sm: 12, md: 16, lg: 22, xl: 28, pill: 999 };
 
+/** The type scale. Every text uses one of these sizes, so the same role always has the same size. */
+export const type = {
+  hero: 56,     // the big score number
+  display: 32,  // result headline, celebration title
+  title: 22,    // screen titles, sheet titles, question title
+  heading: 17,  // card titles, primary labels
+  body: 15,     // answers, rows, buttons
+  label: 13,    // secondary labels, chips text, counters
+  caption: 11,  // small captions under icons
+};
+
+/** Shared control sizes: everything in one row has the same height. */
+export const sizes = {
+  hud: 44,      // top bar pills and icon buttons
+  touch: 48,    // smallest tappable
+  rail: 58,     // home side buttons
+  dock: 62,     // bottom dock buttons
+  big: 62,      // primary button height
+  small: 48,    // secondary button height
+};
+
+/** Depth without blur: a darker bottom edge ("ledge"), the look of game buttons, and the cheapest thing to draw.
+ *  The edge colour is translucent, so it darkens whatever colour the card or button has. (Named `shadow` for history.) */
 export const shadow = {
-  card: {
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.2,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 6,
-  },
-  soft: {
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
-  },
+  card: { borderBottomWidth: 4, borderBottomColor: 'rgba(15,23,42,0.18)' },
+  soft: { borderBottomWidth: 3, borderBottomColor: 'rgba(15,23,42,0.13)' },
 };
 
 export const motion = {
@@ -196,6 +208,21 @@ export const map = {
   targetEdge: 1.4,
   shadowOffset: 3,
   glowBlur: 7,
+};
+
+/** The globe on the menu (src/map/GlobeMap.tsx): what is around it and how it is lit. Light maps float on a pale sky,
+ *  dark maps in space with a few stars. */
+export const globe = {
+  light: { spaceTop: '#D3E6F7', spaceBottom: '#F1F7FD', atmosphere: '#93C8F4', rim: '#DDF0FF', stars: 0 },
+  dark: { spaceTop: '#030716', spaceBottom: '#0B1530', atmosphere: '#4F7BEA', rim: '#9DB8FF', stars: 110 },
+  fill: 0.96,          // the globe's diameter as a share of the map window's shorter side
+  atmosphere: 22,      // points: how far the glow reaches beyond the globe
+  shade: 0.45,         // 0 flat, 1 the sea on the far side of the light goes dark (the land stays light)
+  specular: 0.1,       // a soft sheen on the lit side
+  maxZoom: 10,         // closest view: the globe this many times larger than at home
+  minZoom: 0.7,        // widest view
+  pickFill: 0.3,       // a tapped country is framed to this share of the window
+  introSpin: 0.9,      // radians the globe turns into place when the menu opens
 };
 
 export const layout = {
