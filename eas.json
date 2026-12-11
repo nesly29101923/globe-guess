@@ -34,6 +34,17 @@
       "ios": {
         "credentialsSource": "local"
       }
+    },
+    "storepilot-quality": {
+      "extends": "production",
+      "distribution": "internal",
+      "autoIncrement": false,
+      "android": {
+        "buildType": "apk"
+      },
+      "ios": {
+        "simulator": true
+      }
     }
   },
   "submit": {
