@@ -533,6 +533,7 @@
         }
       ],
       "expo-iap",
+      "./plugins/withSkiaGpuCache",
       "@react-native-firebase/app",
       [
         "expo-build-properties",
