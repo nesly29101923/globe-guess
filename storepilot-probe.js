@@ -29,6 +29,13 @@ if (process.env.EXPO_PUBLIC_STOREPILOT_PROBE === '1' && typeof requestAnimationF
   };
   requestAnimationFrame(tick);
   log(`STOREPILOT_PROBE ${JSON.stringify({ start: true })}`);
+  // Test Lab's Robo ends the whole test the moment it leaves the app (a privacy link opens the browser), so in
+  // this test build web, store and mail links do nothing. Store builds never run this file's code.
+  try {
+    const { Linking } = require('react-native');
+    const open = Linking.openURL.bind(Linking);
+    Linking.openURL = (url) => (/^(https?|market|mailto|itms-apps|intent):/i.test(String(url)) ? (log(`STOREPILOT_PROBE ${JSON.stringify({ blockedLink: String(url).slice(0, 120) })}`), Promise.resolve(false)) : open(url));
+  } catch (e) {}
 }
 
 // UI thread (added by sp-quality probe because the game uses react-native-reanimated): Skia and Reanimated draw
