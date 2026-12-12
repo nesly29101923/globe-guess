@@ -36,6 +36,12 @@ if (process.env.EXPO_PUBLIC_STOREPILOT_PROBE === '1' && typeof requestAnimationF
     const open = Linking.openURL.bind(Linking);
     Linking.openURL = (url) => (/^(https?|market|mailto|itms-apps|intent):/i.test(String(url)) ? (log(`STOREPILOT_PROBE ${JSON.stringify({ blockedLink: String(url).slice(0, 120) })}`), Promise.resolve(false)) : open(url));
   } catch (e) {}
+  // Robo pressing Back on the home screen closes the game and ends the test. Registered first, this listener is
+  // asked last: navigation's own Back handling still works, only the Back that would quit the app is swallowed.
+  try {
+    const { BackHandler } = require('react-native');
+    BackHandler.addEventListener('hardwareBackPress', () => { log(`STOREPILOT_PROBE ${JSON.stringify({ blockedBack: true })}`); return true; });
+  } catch (e) {}
 }
 
 // UI thread (added by sp-quality probe because the game uses react-native-reanimated): Skia and Reanimated draw
