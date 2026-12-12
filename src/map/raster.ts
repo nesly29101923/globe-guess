@@ -391,7 +391,7 @@ function specKey(s: ViewSpec): string {
 }
 
 /** Paint what a camera shows, `span` screens wide and high around the middle of the screen, with at most maxPx pixels. */
-function renderRect(s: ViewSpec, span: number, marginPx: number, maxPx: number): Layer | null {
+function renderRect(s: ViewSpec, span: number, marginPx: number, maxPx: number, minPpu = 0): Layer | null {
   const { cam, box } = s;
   let pr = PixelRatio.get() / span;
   let m = Math.round(marginPx * pr);
@@ -403,6 +403,7 @@ function renderRect(s: ViewSpec, span: number, marginPx: number, maxPx: number):
   }
   const upp = cam.w / box.W; // map units per screen point
   const ppu = pr / upp;      // image pixels per map unit
+  if (ppu < minPpu) return null; // not finer than an image already shown: not worth its pixels
   // the screen's rectangle on the map, grown to `span` screens around its middle
   const cx = cam.ux + (s.width / 2 - box.fx) * upp;
   const cy = cam.uy + (s.height / 2 - box.fy) * upp;
@@ -430,13 +431,10 @@ export function renderStop(s: ViewSpec): Stop | null {
   const view = renderRect(s, 1, Math.max(s.width, s.height) * MARGIN, MAX_VIEW_PX);
   if (!view) return null;
   // the land around the view, coarser: what the camera sees first when it pulls back. Not needed when the world
-  // layer is already as fine as it would be.
+  // layer is already as fine as it would be: then it is not painted at all (it used to be painted, about 9 MB, and
+  // thrown away at once, a spike in memory on every wide question).
   const world = worldLayer(s.scene, s.topic, s.theme);
-  let around = renderRect(s, AROUND_SPAN, 0, MAX_AROUND_PX);
-  if (around && world && around.ppu < world.ppu * 1.25) {
-    retire(around, 0);
-    around = null;
-  }
+  const around = renderRect(s, AROUND_SPAN, 0, MAX_AROUND_PX, world ? world.ppu * 1.25 : 0);
   return { view, around };
 }
 
@@ -478,8 +476,10 @@ export function takeStop(s: ViewSpec): Stop | null {
   return { view: move(stop.view), around: stop.around ? move(stop.around) : null };
 }
 
-/** A layer no screen shows any more: free its pixels, a moment later so a frame in flight can still finish. */
-export function retire(layer: Layer | null | undefined, afterMs = 2000) {
+/** A layer no screen shows any more: free its pixels, a moment later so a frame in flight can still finish.
+ *  1 s is many frames and React commits; at 2 s every question kept two or three retired 10-20 MB images alive
+ *  at once next to the new ones (memory peaks of 700+ MB on a 1080 px phone). */
+export function retire(layer: Layer | null | undefined, afterMs = 1000) {
   if (!layer) return;
   const free = () => {
     try {

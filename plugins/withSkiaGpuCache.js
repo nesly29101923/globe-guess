@@ -8,7 +8,8 @@
 //
 // This plugin edits Skia's Android sources during prebuild (they are compiled from source in the app build):
 // - the context's cache budget is 96 MB (Skia's long-time default) instead of 256 MB;
-// - after each frame is presented, textures not used for 3 s are freed (performDeferredCleanup). A texture drawn
+// - after each frame is presented, textures not used for 1 s are freed (performDeferredCleanup; 3 s still kept the
+//   textures of the last question's retired images next to the new ones, a peak of 722 MB on the A54). A texture drawn
 //   every frame is never touched, and an image not shown for a while is uploaded again when it comes back.
 // Nothing is drawn differently. The edit is idempotent and only warns if a Skia update moved the code.
 const fs = require('fs');
@@ -17,7 +18,7 @@ const { withDangerousMod } = require('expo/config-plugins');
 
 const MARK = '/* storepilot: gpu cache */';
 const CACHE_BYTES = '96 * 1024 * 1024';
-const UNUSED_MS = 3000;
+const UNUSED_MS = 1000;
 
 function edit(file, anchor, replacement) {
   if (!fs.existsSync(file)) return console.warn(`[withSkiaGpuCache] ${file} not found: Skia GPU cache left as is`);
