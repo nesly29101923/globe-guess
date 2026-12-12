@@ -23,7 +23,7 @@ import { globe as G, map as M, motion, type MapTheme } from '../theme';
 import { useStyles } from '../theme/usePalette';
 import { K, WORLD_TOP, WRAP, type Box, type Cam } from './camera';
 import { PlaceCard } from './ExploreMap';
-import { halfLayer, menuWorld, prewarmWorld, renderRegion, retire, worldLayer, type Layer } from './raster';
+import { halfLayer, menuWorld, ofTheme, prewarmWorld, renderRegion, retire, worldLayer, type Layer } from './raster';
 import { itemPath, whenIdle } from './shapes';
 
 const SKSL = `
@@ -192,8 +192,11 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
   const detailA = useSharedValue(0);
 
   // ---- the world images: the shared fine one (painted while idle), the menu's small one until then
-  const [full, setFull] = useState<Layer | null>(() => menuWorld('world', theme));
-  const [half, setHalf] = useState<Layer | null>(null);
+  const [fullState, setFull] = useState<Layer | null>(() => menuWorld('world', theme));
+  const [halfState, setHalf] = useState<Layer | null>(null);
+  // right after a theme change the state may still hold the old theme's (freed) images, until the effect below runs
+  const full = ofTheme(fullState, theme) ?? menuWorld('world', theme);
+  const half = ofTheme(halfState, theme);
   useEffect(() => {
     let alive = true;
     const small = menuWorld('world', theme);

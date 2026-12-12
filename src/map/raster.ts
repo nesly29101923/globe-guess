@@ -15,7 +15,10 @@ import { lodFor, WORLD_TOP, WRAP, type Box, type Cam } from './camera';
 import { backgroundIds, graticulePath, inScopeFn, itemPath, whenIdle, type Lod, type Rect4 } from './shapes';
 
 /** An image of the map, where it sits in map units, and how fine it is (image pixels per map unit). */
-export type Layer = { image: SkImage; x: number; y: number; w: number; h: number; ppu: number; scene: Scene };
+export type Layer = { image: SkImage; x: number; y: number; w: number; h: number; ppu: number; scene: Scene; theme?: string };
+/** A shared world image is freed as soon as another map theme is chosen: a screen still holding one in its state
+ *  (one hidden under another while the theme changed) must not draw it, Skia throws on a freed image. */
+export const ofTheme = (l: Layer | null, theme: MapTheme): Layer | null => (l && l.theme === theme.id ? l : null);
 /** What the map shows at one camera position: the exact view, and a coarser image of the land around it. */
 export type Stop = { view: Layer; around: Layer | null };
 /** A layer on screen. `leaving`: the camera is flying away from it. */
@@ -205,7 +208,7 @@ function startWorld(scene: Scene, topic: Topic | 'all', theme: MapTheme): World 
       } else if (at < steps.length) steps[at++]();
       if (surface && at >= steps.length && !world.layer) {
         surface.flush();
-        world.layer = { image: surface.makeImageSnapshot(), x: rect[0], y: rect[1], w, h: hPx / ppu, ppu, scene };
+        world.layer = { image: surface.makeImageSnapshot(), x: rect[0], y: rect[1], w, h: hPx / ppu, ppu, scene, theme: theme.id };
         (surface as unknown as Disposable).dispose?.();
         surface = null;
         paintLog.push({ ms: Math.round(spent + performance.now() - t0), px: wPx * hPx, lod: 2 });
@@ -249,6 +252,14 @@ function worldFor(scene: Scene, topic: Topic | 'all', theme: MapTheme): World & 
   const key = worldKey(scene, topic, theme);
   let hit = worlds.get(key);
   if (!hit) {
+    // Another theme's worlds are no longer shown anywhere (every map follows the one chosen theme), so they go now.
+    // Kept, every switch between light and dark or another map theme left about 110 MB of old images alive.
+    for (const [k, w] of [...worlds.entries()]) {
+      if (!k.endsWith(`:${theme.id}`)) {
+        worlds.delete(k);
+        w.drop();
+      }
+    }
     hit = startWorld(scene, topic, theme);
     worlds.set(key, hit);
     // a few stay cached; older ones are dropped and their pixels freed (a moment later, see retire). Each quiz topic
@@ -319,9 +330,16 @@ export function menuWorld(scene: Scene, theme: MapTheme): Layer | null {
   const hPx = Math.min(4096, Math.ceil((rect[3] - rect[1]) * k));
   const image = paint(wPx, hPx, { scene, topic: 'all', theme, lod: 2, rect, ppu: k, dp: PixelRatio.get() });
   if (!image) return null;
-  const layer: Layer = { image, x: rect[0], y: rect[1], w, h: hPx / k, ppu: k, scene };
+  const layer: Layer = { image, x: rect[0], y: rect[1], w, h: hPx / k, ppu: k, scene, theme: theme.id };
+  // an old theme's menu images are not shown any more: free their pixels (a moment later, see retire), not whenever
+  // the garbage collector runs, which does not see Skia's native memory
+  for (const [k2, l] of [...menus.entries()]) {
+    if (!k2.endsWith(`:${theme.id}`)) {
+      menus.delete(k2);
+      retire(l);
+    }
+  }
   menus.set(key, layer);
-  if (menus.size > 3) menus.delete(menus.keys().next().value as string); // an old theme's: freed with the garbage
   return layer;
 }
 

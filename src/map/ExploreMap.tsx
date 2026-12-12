@@ -23,7 +23,7 @@ import type { Item, Scene } from '../logic/types';
 import { map as M, motion, radius, shadow, type, type MapTheme, type Palette } from '../theme';
 import { usePalette, useStyles } from '../theme/usePalette';
 import { frameItem, WORLD_TOP, WRAP, type Box, type Cam } from './camera';
-import { menuWorld, menuWorldPpu, prewarmWorld, renderView, retire, worldLayer, worldPpu, type Layer } from './raster';
+import { menuWorld, menuWorldPpu, ofTheme, prewarmWorld, renderView, retire, worldLayer, worldPpu, type Layer } from './raster';
 import { itemPath, whenIdle } from './shapes';
 
 const REGIONS: Record<string, string[]> = {
@@ -90,8 +90,11 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
   const pr = PixelRatio.get();
   // from far away only: when home is already close up (a small continent), the fine image is the better one
   const wantWide = (pr * W) / home.w < Math.min(worldPpu(scene) * 0.8, menuWorldPpu() * 2.2);
-  const [wide, setWide] = useState<Layer | null>(null);
-  const [world, setWorld] = useState<Layer | null>(null);
+  const [wideState, setWide] = useState<Layer | null>(null);
+  const [worldState, setWorld] = useState<Layer | null>(null);
+  // right after a theme change the state may still hold the old theme's (freed) images, until the effect below runs
+  const wide = ofTheme(wideState, theme);
+  const world = ofTheme(worldState, theme);
   const hasWorld = useSharedValue(0);
   const ensureWorld = useCallback(() => {
     const wd = wantWide ? menuWorld(scene, theme) : null;
