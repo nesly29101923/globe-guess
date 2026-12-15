@@ -15,6 +15,7 @@ import {
   type ExpoPurchaseError,
   type PurchaseError,
 } from 'expo-iap';
+import Tenjin from 'react-native-tenjin';
 import { PRODUCTS } from '../config/cosmetics';
 import { KEYS } from '../config/keys';
 import { restoreAudioSession } from '../feedback/sfx';
@@ -27,6 +28,23 @@ import { setPurchasesProvider, type PurchaseResult, type PurchasesProvider } fro
 const ios = Platform.OS === 'ios';
 
 let maxConfig: Configuration | null = null;
+
+let tenjinStarted = false;
+/** Tenjin install attribution, once per app launch. Runs after the consent flow (UMP in the EEA/UK, ATT on iOS):
+ *  optInOutUsingCMP reads the player's IAB TCF choice where one was asked. */
+function startTenjin() {
+  const key = ios ? KEYS.tenjin.ios : KEYS.tenjin.android;
+  if (tenjinStarted || !key) return;
+  tenjinStarted = true;
+  try {
+    Tenjin.initialize(key);
+    Tenjin.optInOutUsingCMP();
+    if (!ios) Tenjin.setAppStore('googleplay');
+    Tenjin.connect();
+  } catch {
+    /* no Tenjin native module in this build: attribution stays off */
+  }
+}
 
 /** Ad revenue per impression, as Firebase's standard ad_impression event. */
 function logRevenue(format: 'Rewarded' | 'Interstitial', info: AdInfo) {
@@ -71,8 +89,10 @@ class MaxProvider implements AdsProvider {
       maxConfig = await AppLovinMAX.initialize(KEYS.max.sdkKey);
     } catch {
       this.started = null; // try again on the next init
+      startTenjin(); // attribution does not depend on ads
       return;
     }
+    startTenjin(); // after MAX's consent flow, so Tenjin sees the UMP choice and the ATT answer
 
     RewardedAd.addAdLoadedEventListener(() => {
       this.rewardedLoaded = true;
