@@ -567,7 +567,8 @@
         {
           "appId": "1416799736997660"
         }
-      ]
+      ],
+      "./plugins/storepilot-debug-symbols.js"
     ],
     "scheme": "globeguess",
     "backgroundColor": "#C9E2F6",
