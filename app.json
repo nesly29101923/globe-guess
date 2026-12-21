@@ -561,7 +561,13 @@
       "./plugins/withGradleMemory",
       "./plugins/withProguardKeep",
       "./plugins/withDebugSymbols",
-      "./plugins/withMaxRnHeaders"
+      "./plugins/withMaxRnHeaders",
+      [
+        "./plugins/withMetaInstallReferrer",
+        {
+          "appId": "1416799736997660"
+        }
+      ]
     ],
     "scheme": "globeguess",
     "backgroundColor": "#C9E2F6",

@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["ConsentRecordModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.consentrecord.ConsentRecordModule"]
+  }
+}

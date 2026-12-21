@@ -8,12 +8,12 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { FxLayer } from '../components/fx';
 import { preloadSounds } from '../feedback/sfx';
-import { maybeAskConsent } from '../game/consent';
+import { maybeAskConsent, needsConsentMessage } from '../game/consent';
 import { AdHost, PromptHost } from '../game/hosts';
 import { refreshNotifications } from '../game/notify';
 import { analytics } from '../services/analytics';
 import { purchases } from '../services/purchases';
-import { installRealProviders } from '../services/real';
+import { installRealProviders, startAttribution } from '../services/real';
 import { remoteConfig } from '../services/remoteConfig';
 import { flushSave, useGame } from '../store/store';
 import { fontFiles } from '../theme';
@@ -42,6 +42,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     installRealProviders();
+    void startAttribution(needsConsentMessage()); // Tenjin at every app open, not after the ads SDK
     useGame.getState().init();
     preloadSounds();
     remoteConfig.refresh();

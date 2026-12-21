@@ -15,7 +15,9 @@ import {
   type ExpoPurchaseError,
   type PurchaseError,
 } from 'expo-iap';
+import { getTrackingPermissionsAsync, PermissionStatus } from 'expo-tracking-transparency';
 import Tenjin from 'react-native-tenjin';
+import { tcfGdprApplies } from '../../modules/consent-record';
 import { PRODUCTS } from '../config/cosmetics';
 import { KEYS } from '../config/keys';
 import { restoreAudioSession } from '../feedback/sfx';
@@ -30,20 +32,35 @@ const ios = Platform.OS === 'ios';
 let maxConfig: Configuration | null = null;
 
 let tenjinStarted = false;
-/** Tenjin install attribution, once per app launch. Runs after the consent flow (UMP in the EEA/UK, ATT on iOS):
- *  optInOutUsingCMP reads the player's IAB TCF choice where one was asked. */
+/** Tenjin install attribution, once per app launch. optInOutUsingCMP only where the consent form left an IAB TCF
+ *  record saying GDPR applies; everyone else stays opted in. */
 function startTenjin() {
   const key = ios ? KEYS.tenjin.ios : KEYS.tenjin.android;
   if (tenjinStarted || !key) return;
   tenjinStarted = true;
   try {
     Tenjin.initialize(key);
-    Tenjin.optInOutUsingCMP();
+    if (tcfGdprApplies() === 1) Tenjin.optInOutUsingCMP();
     if (!ios) Tenjin.setAppStore('googleplay');
     Tenjin.connect();
   } catch {
     /* no Tenjin native module in this build: attribution stays off */
   }
+}
+
+/** At every app open, before the menu and the ads SDK. Held back only until MAX's consent flow has run when that
+ *  flow still has a question to ask: Google's consent form for a European player with no TCF record yet, or the
+ *  iOS tracking prompt not answered yet. MAX's start then calls startTenjin(). */
+export async function startAttribution(consentRegion: boolean) {
+  if (consentRegion && tcfGdprApplies() === -1) return;
+  if (ios) {
+    try {
+      if ((await getTrackingPermissionsAsync()).status === PermissionStatus.UNDETERMINED) return;
+    } catch {
+      /* no tracking module: start now */
+    }
+  }
+  startTenjin();
 }
 
 /** Ad revenue per impression, as Firebase's standard ad_impression event. */
@@ -89,10 +106,10 @@ class MaxProvider implements AdsProvider {
       maxConfig = await AppLovinMAX.initialize(KEYS.max.sdkKey);
     } catch {
       this.started = null; // try again on the next init
-      startTenjin(); // attribution does not depend on ads
+      startTenjin(); // if startAttribution held it back; attribution does not depend on ads
       return;
     }
-    startTenjin(); // after MAX's consent flow, so Tenjin sees the UMP choice and the ATT answer
+    startTenjin(); // if startAttribution held it back for MAX's consent flow: now the UMP choice and ATT answer exist
 
     RewardedAd.addAdLoadedEventListener(() => {
       this.rewardedLoaded = true;
