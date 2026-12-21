@@ -560,6 +560,7 @@
       ],
       "./plugins/withGradleMemory",
       "./plugins/withProguardKeep",
+      "./plugins/withDebugSymbols",
       "./plugins/withMaxRnHeaders"
     ],
     "scheme": "globeguess",

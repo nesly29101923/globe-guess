@@ -8,7 +8,7 @@
 // question's image); when they stop, `onSettle` lets the screen paint a sharp one for the new view.
 import { runOnJS, useDerivedValue, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
-import type { Box, Cam } from './camera';
+import { camOk, type Box, type Cam } from './camera';
 
 export const MAX_ZOOM = 6;
 export const MIN_ZOOM = 0.4;
@@ -43,8 +43,14 @@ export function useMapZoom({ base, box, H, enabled, maxW, onSettle }: {
 
   // pan limits for zoom z: zoomed in, the zoomed view stays inside the framed view; zoomed out, it may move half of
   // its own width away from the framing
+  // A NaN or Infinity here would reach every frame of the map on the UI thread: a bad input gives no pan (0).
+  const bad = (p: number, w: number, z: number) => {
+    'worklet';
+    return !Number.isFinite(p) || !Number.isFinite(w) || !Number.isFinite(z) || z <= 0 || !(W > 0);
+  };
   const clampX = (p: number, w: number, z: number) => {
     'worklet';
+    if (bad(p, w, z)) return 0;
     if (z < 1) {
       const m = (w / z) * 0.5;
       return Math.min(m, Math.max(-m, p));
@@ -54,6 +60,7 @@ export function useMapZoom({ base, box, H, enabled, maxW, onSettle }: {
   };
   const clampY = (p: number, w: number, z: number) => {
     'worklet';
+    if (bad(p, w, z)) return 0;
     if (z < 1) {
       const m = (w / z) * 0.5 * (H / W);
       return Math.min(m, Math.max(-m, p));
@@ -64,7 +71,8 @@ export function useMapZoom({ base, box, H, enabled, maxW, onSettle }: {
   /** The zoom range for the current framing: never wider than the whole map. */
   const zMin = (w: number) => {
     'worklet';
-    return Math.min(1, Math.max(MIN_ZOOM, w / Math.max(maxW.value, 1e-6)));
+    const z = Math.min(1, Math.max(MIN_ZOOM, w / Math.max(maxW.value, 1e-6)));
+    return Number.isFinite(z) ? z : 1;
   };
   const near1 = (z: number) => {
     'worklet';
@@ -74,14 +82,16 @@ export function useMapZoom({ base, box, H, enabled, maxW, onSettle }: {
   const cam = useDerivedValue<Cam>(() => {
     const c = base.value;
     const z = k.value;
-    if (near1(z)) return c;
-    return { ux: c.ux + clampX(px.value, c.w, z), uy: c.uy + clampY(py.value, c.w, z), w: c.w / z };
+    if (near1(z) || !camOk(c) || !Number.isFinite(z) || z <= 0) return c;
+    const z2 = { ux: c.ux + clampX(px.value, c.w, z), uy: c.uy + clampY(py.value, c.w, z), w: c.w / z };
+    return camOk(z2) ? z2 : c;
   });
 
   /** Zoom to z keeping the map point (mx, my) under the screen point (sx, sy). */
   const zoomAround = (z: number, mx: number, my: number, sx: number, sy: number, animate: boolean) => {
     'worklet';
     const c = base.value;
+    if (!camOk(c) || !Number.isFinite(z + mx + my + sx + sy) || !(W > 0)) return; // a bad frame: keep the zoom as it is
     const nz = Math.min(MAX_ZOOM, Math.max(zMin(c.w), z));
     const npx = clampX(mx - c.ux - ((sx - fx) * c.w) / (W * nz), c.w, nz);
     const npy = clampY(my - c.uy - ((sy - fy) * c.w) / (W * nz), c.w, nz);
@@ -100,6 +110,7 @@ export function useMapZoom({ base, box, H, enabled, maxW, onSettle }: {
   const mapAt = (sx: number, sy: number) => {
     'worklet';
     const c = cam.value;
+    if (!(W > 0) || !Number.isFinite(sx) || !Number.isFinite(sy)) return [c.ux, c.uy] as const;
     return [c.ux + ((sx - fx) * c.w) / W, c.uy + ((sy - fy) * c.w) / W] as const;
   };
 
@@ -158,6 +169,7 @@ export function useMapZoom({ base, box, H, enabled, maxW, onSettle }: {
       if (near1(z)) return;
       const c = base.value;
       const unit = c.w / z / W;
+      if (!Number.isFinite(unit) || !Number.isFinite(e.translationX) || !Number.isFinite(e.translationY)) return;
       px.value = clampX(px0.value - (e.translationX - tx0.value) * unit, c.w, z);
       py.value = clampY(py0.value - (e.translationY - ty0.value) * unit, c.w, z);
     },

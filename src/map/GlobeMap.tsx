@@ -190,6 +190,21 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
   const R = useSharedValue(Rhome * 0.92);
   const flinging = useSharedValue(0);
   const detailA = useSharedValue(0);
+  // The globe's size and turn as the UI thread reads them. A NaN or Infinity would reach every frame (and abort
+  // the worklet runtime), so a bad value reads as the home globe.
+  const curR = () => {
+    'worklet';
+    const r = R.value;
+    return Number.isFinite(r) && r > 0 ? r : Rhome;
+  };
+  const curLon = () => {
+    'worklet';
+    return Number.isFinite(lon.value) ? lon.value : homeRot.lon;
+  };
+  const curLat = () => {
+    'worklet';
+    return Number.isFinite(lat.value) ? lat.value : homeRot.lat;
+  };
 
   // ---- the world images: the shared fine one (painted while idle), the menu's small one until then
   const [fullState, setFull] = useState<Layer | null>(() => menuWorld('world', theme));
@@ -303,17 +318,18 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
   };
   const clampLat = (v: number) => {
     'worklet';
-    return Math.min(LAT_MAX, Math.max(-LAT_MAX, v));
+    return Number.isFinite(v) ? Math.min(LAT_MAX, Math.max(-LAT_MAX, v)) : curLat();
   };
   const clampR = (v: number) => {
     'worklet';
-    return Math.min(Rmax, Math.max(Rmin, v));
+    return Number.isFinite(v) ? Math.min(Rmax, Math.max(Rmin, v)) : curR();
   };
   const GLIDE = { duration: 520, easing: Easing.out(Easing.cubic) };
   const turnTo = (lo: number, la: number, r: number, ms = GLIDE.duration) => {
     'worklet';
     moveBegins();
-    const tl = lo + Math.round((lon.value - lo) / (2 * Math.PI)) * 2 * Math.PI; // the short way round
+    if (!Number.isFinite(lo) || !Number.isFinite(la) || !Number.isFinite(r) || !Number.isFinite(ms)) return settled();
+    const tl = lo + Math.round((curLon() - lo) / (2 * Math.PI)) * 2 * Math.PI; // the short way round
     lon.value = withTiming(tl, { ...GLIDE, duration: ms });
     lat.value = withTiming(clampLat(la), { ...GLIDE, duration: ms });
     R.value = withTiming(clampR(r), { ...GLIDE, duration: ms }, settled);
@@ -322,17 +338,19 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
   /** The latitude and longitude under a screen point, or null off the globe. */
   const under = (sx: number, sy: number) => {
     'worklet';
-    const r = R.value;
+    const r = curR();
     const x = (sx - fx) / r;
     const y = -(sy - fy) / r;
     const r2 = x * x + y * y;
-    if (r2 > 1) return null;
+    if (!(r2 <= 1)) return null; // off the globe, or not a number
     const z = Math.sqrt(1 - r2);
-    const sl = Math.sin(lat.value), cl = Math.cos(lat.value), so = Math.sin(lon.value), co = Math.cos(lon.value);
+    const la = curLat(), lo = curLon();
+    const sl = Math.sin(la), cl = Math.cos(la), so = Math.sin(lo), co = Math.cos(lo);
     const px = z * cl * co - x * so - y * sl * co;
     const py = z * cl * so + x * co - y * sl * so;
     const pz = z * sl + y * cl;
-    return { lat: Math.asin(Math.max(-1, Math.min(1, pz))), lon: Math.atan2(py, px) };
+    const u = { lat: Math.asin(Math.max(-1, Math.min(1, pz))), lon: Math.atan2(py, px) };
+    return Number.isFinite(u.lat) && Number.isFinite(u.lon) ? u : null;
   };
 
   // the menu opens: the globe turns into place
@@ -511,14 +529,15 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
       if (pinching.value) return; // two fingers: the pinch turns the globe, around the fingers
       if (rebase.value) {
         rebase.value = 0;
-        lon0.value = lon.value;
-        lat0.value = lat.value;
+        lon0.value = curLon();
+        lat0.value = curLat();
         tx0.value = e.translationX;
         ty0.value = e.translationY;
       }
-      const r = R.value;
-      const c = Math.max(Math.cos(lat.value), 0.35);
-      lon.value = lon0.value - (e.translationX - tx0.value) / (r * c);
+      const r = curR();
+      const c = Math.max(Math.cos(curLat()), 0.35);
+      const nl = lon0.value - (e.translationX - tx0.value) / (r * c);
+      if (Number.isFinite(nl)) lon.value = nl;
       lat.value = clampLat(lat0.value + (e.translationY - ty0.value) / r);
       vLon.value = -e.velocityX / (r * c);
       vLat.value = e.velocityY / r;
@@ -527,7 +546,8 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
       if (pinching.value) return;
       // let go: a flick keeps the globe turning and it slows down. Not after a pinch: lifting two fingers one after
       // the other reads as a fast flick that never happened.
-      if (twoFinger.value || Math.abs(vLon.value) + Math.abs(vLat.value) < 0.15) return settled();
+      // (written so that a NaN speed also means no fling)
+      if (twoFinger.value || !(Math.abs(vLon.value) + Math.abs(vLat.value) >= 0.15)) return settled();
       flinging.value = 1;
       lon.value = withDecay({ velocity: vLon.value, deceleration: 0.995 }, (fin) => {
         flinging.value = 0;
@@ -543,7 +563,7 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
       pinching.value = 1;
       twoFinger.value = 1;
       pinchSeq.value += 1;
-      R0.value = R.value;
+      R0.value = curR();
       const u = under(e.focalX, e.focalY);
       fOn.value = u ? 1 : 0;
       if (u) {
@@ -560,8 +580,8 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
       if (!u) return;
       let dl = fLon.value - u.lon;
       dl -= Math.round(dl / (2 * Math.PI)) * 2 * Math.PI;
-      lon.value += dl;
-      lat.value = clampLat(lat.value + (fLat.value - u.lat));
+      if (Number.isFinite(dl)) lon.value = curLon() + dl;
+      lat.value = clampLat(curLat() + (fLat.value - u.lat));
     },
     onDeactivate: () => {
       pinching.value = 0;
@@ -589,7 +609,7 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
         runOnJS(pick)(90, 0, 0); // off the globe: like tapping the sea
         return;
       }
-      runOnJS(pick)(u.lat, u.lon, K / (R.value * Math.max(Math.cos(u.lat), 0.05)));
+      runOnJS(pick)(u.lat, u.lon, K / (curR() * Math.max(Math.cos(u.lat), 0.05)));
     },
   });
   const gesture = useSimultaneousGestures(pinch, pan, tap);
@@ -619,8 +639,8 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
   const spec = theme.dark ? G.specular * 0.5 : G.specular;
   const uniforms = useDerivedValue(() => ({
     center: [fx, fy],
-    radius: R.value,
-    rot: [lon.value, lat.value],
+    radius: curR(),
+    rot: [curLon(), curLat()],
     worldGeo: fullGeo,
     detailGeo: [dGeo[0], dGeo[1], dGeo[2], detail ? detailA.value : 0],
     detailExt: dExt,
@@ -628,19 +648,23 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
     pickExt: pExt,
     ...colorsU,
     // the sun's glint is a highlight on a ball: close up it would cover the whole screen, so it fades as the globe grows
-    look: [pr, G.shade, spec * Math.min(1, (Rhome / R.value) ** 2), G.atmosphere],
+    look: [pr, G.shade, spec * Math.min(1, (Rhome / curR()) ** 2), G.atmosphere],
     shadowPt: M.shadowOffset + 3,
   }), [full, half, detail, mask, colorsU, spec, Rhome, fx, fy]);
 
   // screen position of a place on the globe (z < 0: behind it)
   const project = (lo: number, la: number) => {
     'worklet';
-    const dl = lo - lon.value;
+    const dl = lo - curLon();
     const c = Math.cos(la);
+    const gl = curLat();
     const x = c * Math.sin(dl);
-    const y = Math.cos(lat.value) * Math.sin(la) - Math.sin(lat.value) * c * Math.cos(dl);
-    const z = Math.sin(lat.value) * Math.sin(la) + Math.cos(lat.value) * c * Math.cos(dl);
-    return { x: fx + R.value * x, y: fy - R.value * y, z };
+    const y = Math.cos(gl) * Math.sin(la) - Math.sin(gl) * c * Math.cos(dl);
+    const z = Math.sin(gl) * Math.sin(la) + Math.cos(gl) * c * Math.cos(dl);
+    const r = curR();
+    // not a number: treat it as behind the globe (the ripple and the card hide)
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return { x: fx, y: fy, z: -1 };
+    return { x: fx + r * x, y: fy - r * y, z };
   };
   const rippleC = useDerivedValue(() => {
     const p = project(tapLon.value, tapLat.value);
@@ -654,6 +678,7 @@ function GlobeMapImpl({ width, height, box, theme, home, resetKey, onMoved, safe
   const cardH = useSharedValue(0);
   const cardStyle = useAnimatedStyle(() => {
     const a = anchor.value;
+    if (!a) return { opacity: 0, transform: [{ translateX: 0 }, { translateY: 0 }] };
     const top = project(a.lon, a.lat0);
     const bot = project(a.lon, a.lat1);
     const mid = project(a.lon, (a.lat0 + a.lat1) / 2);

@@ -22,7 +22,7 @@ import { fmtArea } from '../i18n/strings';
 import type { Item, Scene } from '../logic/types';
 import { map as M, motion, radius, shadow, type, type MapTheme, type Palette } from '../theme';
 import { usePalette, useStyles } from '../theme/usePalette';
-import { frameItem, WORLD_TOP, WRAP, type Box, type Cam } from './camera';
+import { camOk, frameItem, WORLD_TOP, WRAP, type Box, type Cam } from './camera';
 import { menuWorld, menuWorldPpu, ofTheme, prewarmWorld, renderView, retire, worldLayer, worldPpu, type Layer } from './raster';
 import { itemPath, whenIdle } from './shapes';
 
@@ -82,6 +82,12 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
   const ux = useSharedValue(home.ux);
   const uy = useSharedValue(home.uy);
   const w = useSharedValue(home.w);
+  // the view's width as the UI thread reads it: a 0, NaN or Infinity would reach every frame, so it reads as home's
+  const curW = () => {
+    'worklet';
+    const v = w.value;
+    return Number.isFinite(v) && v > 0 ? v : home.w;
+  };
 
   // ---- images
   // While the map moves it shows a whole-world image. Two of them, by zoom:
@@ -160,17 +166,19 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
     if (hasWorld.value) sharp.value = withTiming(0, { duration: 140 });
     else runOnJS(ensureWorld)();
   };
+  // (not a number: home, never NaN into the map)
   const clampX = (x: number) => {
     'worklet';
-    return Math.min(lim.x1, Math.max(lim.x0, x));
+    return Number.isFinite(x) ? Math.min(lim.x1, Math.max(lim.x0, x)) : home.ux;
   };
   const clampY = (y: number) => {
     'worklet';
-    return Math.min(lim.y1, Math.max(lim.y0, y));
+    return Number.isFinite(y) ? Math.min(lim.y1, Math.max(lim.y0, y)) : home.uy;
   };
   const glideTo = (c: Cam) => {
     'worklet';
     moveBegins();
+    if (!camOk(c)) return settled();
     // the short way round the world
     const x = usa ? c.ux : c.ux + Math.round((ux.value - c.ux) / WRAP) * WRAP;
     ux.value = withTiming(x, GLIDE);
@@ -301,7 +309,7 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
         tx0.value = e.translationX;
         ty0.value = e.translationY;
       }
-      const u = w.value / W;
+      const u = curW() / W;
       ux.value = clampX(x0.value - (e.translationX - tx0.value) * u);
       uy.value = clampY(y0.value - (e.translationY - ty0.value) * u);
       vx.value = -e.velocityX * u;
@@ -310,7 +318,7 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
     onDeactivate: () => {
       if (pinching.value) return;
       // let go: the map keeps gliding and slows down
-      const fast = Math.abs(vx.value) + Math.abs(vy.value) > 20 * (w.value / W);
+      const fast = Math.abs(vx.value) + Math.abs(vy.value) > 20 * (curW() / W); // false for a NaN speed too
       if (!fast || twoFinger.value) return settled(); // no fling after two fingers: lifting them reads as a flick
       flinging.value = 1;
       ux.value = withDecay({ velocity: vx.value, deceleration: 0.994, clamp: usa ? [lim.x0, lim.x1] : undefined }, (fin) => {
@@ -327,13 +335,14 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
       pinching.value = 1;
       twoFinger.value = 1;
       pinchSeq.value += 1;
-      w0.value = w.value;
-      const u = w.value / W;
+      w0.value = curW();
+      const u = curW() / W;
       mx.value = ux.value + (e.focalX - fx) * u;
       my.value = uy.value + (e.focalY - fy) * u;
     },
     onUpdate: (e) => {
       // zoom around the fingers: the point of the map under them stays under them
+      if (!Number.isFinite(e.scale) || !Number.isFinite(e.focalX) || !Number.isFinite(e.focalY)) return; // a bad frame
       const nw = Math.min(lim.wMax, Math.max(lim.wMin, w0.value / Math.max(e.scale, 0.01)));
       const u = nw / W;
       w.value = nw;
@@ -363,7 +372,7 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
     },
     onDeactivate: (e) => {
       if (e.canceled || tapBlocked.value || pinchSeq.value !== tapPinchSeq.value || pinching.value) return;
-      const u = w.value / W;
+      const u = curW() / W;
       runOnJS(pick)(ux.value + (e.x - fx) * u, uy.value + (e.y - fy) * u);
     },
   });
@@ -379,27 +388,30 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
 
   // ---- drawing
   const camT = useDerivedValue(() => {
-    const s = W / w.value;
+    const s = W / curW();
     return [{ translateX: fx - ux.value * s }, { translateY: fy - uy.value * s }, { scale: s }];
   });
   const shiftT = useDerivedValue(() => [{ translateX: usa ? 0 : Math.round(ux.value / WRAP) * WRAP }]);
-  const seaA = useDerivedValue(() => ({ x: 0, y: uy.value - (fy * w.value) / W }));
-  const seaB = useDerivedValue(() => ({ x: 0, y: uy.value + ((height - fy) * w.value) / W }));
+  const seaA = useDerivedValue(() => ({ x: 0, y: uy.value - (fy * curW()) / W }));
+  const seaB = useDerivedValue(() => ({ x: 0, y: uy.value + ((height - fy) * curW()) / W }));
   // hidden under the sharp view at rest; while moving, the wide image until the player has zoomed in past it
   const wideLimit = wide ? wide.ppu * 1.6 : 0;
   const haveFine = !!world;
-  const useWide = useDerivedValue(() => (wideLimit > 0 && ((pr * W) / w.value <= wideLimit || !haveFine) ? 1 : 0));
+  const useWide = useDerivedValue(() => (wideLimit > 0 && ((pr * W) / curW() <= wideLimit || !haveFine) ? 1 : 0));
   const wideOpacity = useDerivedValue(() => (sharp.value >= 1 ? 0 : useWide.value));
   const worldOpacity = useDerivedValue(() => (sharp.value >= 1 ? 0 : 1 - useWide.value));
   const seaOpacity = useDerivedValue(() => (sharp.value >= 1 ? 1 : 0));
   const sea = useMemo(() => [theme.seaTop, theme.seaBottom], [theme]);
   // the tapped place: its outline in the target colour, lifted (a shadow under it), on the copy of the world the
   // camera is over
-  const unit = useDerivedValue(() => w.value / W);
-  const pickT = useDerivedValue(() => [{ translateX: usa ? 0 : Math.round((ux.value - anchor.value.x) / WRAP) * WRAP }]);
+  const unit = useDerivedValue(() => curW() / W);
+  const pickT = useDerivedValue(() => [{ translateX: usa || !anchor.value ? 0 : Math.round((ux.value - anchor.value.x) / WRAP) * WRAP }]);
   const pickP = useDerivedValue(() => (pickedPath && lift.value > 0.01 ? pickedPath : EMPTY));
   const popT = useDerivedValue(() => [{ scale: pop.value }]);
-  const popOrigin = useDerivedValue(() => ({ x: anchor.value.x, y: (anchor.value.y0 + anchor.value.y1) / 2 }));
+  const popOrigin = useDerivedValue(() => {
+    const a = anchor.value;
+    return a ? { x: a.x, y: (a.y0 + a.y1) / 2 } : { x: 0, y: 0 };
+  });
   const shadowT = useDerivedValue(() => [{ translateY: (M.shadowOffset + 3) * lift.value * unit.value }]);
   const edgeW = useDerivedValue(() => M.targetEdge * unit.value);
   const rippleR = useDerivedValue(() => (8 + 70 * ripple.value) * unit.value);
@@ -409,8 +421,9 @@ function ExploreMapImpl({ width, height, box, scene, theme, home, resetKey, onMo
   const cardW = useSharedValue(0);
   const cardH = useSharedValue(0);
   const cardStyle = useAnimatedStyle(() => {
-    const s = W / w.value;
+    const s = W / curW();
     const a = anchor.value;
+    if (!a) return { opacity: 0, transform: [{ translateX: 0 }, { translateY: 0 }] };
     const k = usa ? 0 : Math.round((ux.value - a.x) / WRAP) * WRAP;
     const x = Math.min(width - 10 - cardW.value, Math.max(10, fx + (a.x + k - ux.value) * s - cardW.value / 2));
     let y = fy + (a.y0 - uy.value) * s - cardH.value - 12;

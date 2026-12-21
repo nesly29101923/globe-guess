@@ -51,8 +51,20 @@ export function unwrapTowards(from: Cam, to: Cam, scene: Scene): Cam {
   return k ? { ...to, ux: to.ux + k * WRAP } : to;
 }
 
+/** A camera the map can draw: finite numbers and a width above 0. */
+export function camOk(c: Cam | null | undefined): c is Cam {
+  'worklet';
+  return !!c && Number.isFinite(c.ux) && Number.isFinite(c.uy) && Number.isFinite(c.w) && c.w > 0;
+}
+
 /** Length of the van Wijk path (used to time the move). */
 export function zoomLength(a: Cam, b: Cam, rho = M.zoomCurve): number {
+  if (!camOk(a) || !camOk(b)) return 0;
+  const n = zoomLengthRaw(a, b, rho);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function zoomLengthRaw(a: Cam, b: Cam, rho: number): number {
   const dx = b.ux - a.ux;
   const dy = b.uy - a.uy;
   const d2 = dx * dx + dy * dy;
@@ -69,6 +81,17 @@ export function zoomLength(a: Cam, b: Cam, rho = M.zoomCurve): number {
 
 /** Camera at t in [0,1] along the smooth zoom from a to b. */
 export function zoomAt(a: Cam, b: Cam, t: number, rho: number): Cam {
+  'worklet';
+  // a bad camera or time (a width of 0, NaN) would put NaN into every frame on the UI thread: use the good end
+  if (!camOk(a) || !camOk(b) || !Number.isFinite(t) || !Number.isFinite(rho) || rho === 0) {
+    if (camOk(b) && (!camOk(a) || !(t < 0.5))) return b;
+    return camOk(a) ? a : { ux: 0, uy: 0, w: WRAP };
+  }
+  const c = zoomAtRaw(a, b, t, rho);
+  return camOk(c) ? c : t < 0.5 ? a : b;
+}
+
+function zoomAtRaw(a: Cam, b: Cam, t: number, rho: number): Cam {
   'worklet';
   const dx = b.ux - a.ux;
   const dy = b.uy - a.uy;
