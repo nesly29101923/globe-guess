@@ -79,18 +79,8 @@ function zoomLengthRaw(a: Cam, b: Cam, rho: number): number {
   return Math.abs((r1 - r0) / rho);
 }
 
-/** Camera at t in [0,1] along the smooth zoom from a to b. */
-export function zoomAt(a: Cam, b: Cam, t: number, rho: number): Cam {
-  'worklet';
-  // a bad camera or time (a width of 0, NaN) would put NaN into every frame on the UI thread: use the good end
-  if (!camOk(a) || !camOk(b) || !Number.isFinite(t) || !Number.isFinite(rho) || rho === 0) {
-    if (camOk(b) && (!camOk(a) || !(t < 0.5))) return b;
-    return camOk(a) ? a : { ux: 0, uy: 0, w: WRAP };
-  }
-  const c = zoomAtRaw(a, b, t, rho);
-  return camOk(c) ? c : t < 0.5 ? a : b;
-}
-
+// Stays above zoomAt: a worklet captures what it uses when the file loads. Defined further down, zoomAt would capture
+// undefined (and crash on the UI thread) or throw while the file loads.
 function zoomAtRaw(a: Cam, b: Cam, t: number, rho: number): Cam {
   'worklet';
   const dx = b.ux - a.ux;
@@ -112,6 +102,18 @@ function zoomAtRaw(a: Cam, b: Cam, t: number, rho: number): Cam {
   const c0 = Math.cosh(r0);
   const u = (a.w / (r2 * d1)) * (c0 * Math.tanh(rho * s + r0) - Math.sinh(r0));
   return { ux: a.ux + u * dx, uy: a.uy + u * dy, w: (a.w * c0) / Math.cosh(rho * s + r0) };
+}
+
+/** Camera at t in [0,1] along the smooth zoom from a to b. */
+export function zoomAt(a: Cam, b: Cam, t: number, rho: number): Cam {
+  'worklet';
+  // a bad camera or time (a width of 0, NaN) would put NaN into every frame on the UI thread: use the good end
+  if (!camOk(a) || !camOk(b) || !Number.isFinite(t) || !Number.isFinite(rho) || rho === 0) {
+    if (camOk(b) && (!camOk(a) || !(t < 0.5))) return b;
+    return camOk(a) ? a : { ux: 0, uy: 0, w: WRAP };
+  }
+  const c = zoomAtRaw(a, b, t, rho);
+  return camOk(c) ? c : t < 0.5 ? a : b;
 }
 
 export function easeInOut(t: number): number {
