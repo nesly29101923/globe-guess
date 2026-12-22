@@ -63,7 +63,8 @@ export default function PlayRoute() {
     const st = useGame.getState();
     const now = st.now();
     const afterRewarded = now - st.session.lastRewardedAt < 5000;
-    if (interstitialAllowed(st.save, now, { firstSession: st.session.firstSession, afterRewarded })) {
+    // no ad loaded: leave the pacing untouched, so the next break tries again
+    if (interstitialAllowed(st.save, now, { firstSession: st.session.firstSession, afterRewarded }) && ads.interstitialReady()) {
       st.update((s) => noteInterstitial(s, now));
       await ads.interstitial('between_rounds');
     }

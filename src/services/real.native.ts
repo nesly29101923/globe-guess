@@ -88,7 +88,8 @@ class MaxProvider implements AdsProvider {
   private started: Promise<void> | null = null;
   // listeners are registered once; the open ad's show call sets its close callback here
   private onRewardedClose: (() => void) | null = null;
-  private onInterstitialClose: (() => void) | null = null;
+  private onInterstitialStart: (() => void) | null = null;
+  private onInterstitialClose: ((shown: boolean) => void) | null = null;
   private earned = false;
   constructor(private rewardedId: string, private interstitialId: string) {}
 
@@ -132,8 +133,9 @@ class MaxProvider implements AdsProvider {
       this.interstitialLoaded = false;
       retryLater(++this.interstitialRetry, () => InterstitialAd.loadAd(this.interstitialId));
     });
-    InterstitialAd.addAdHiddenEventListener(() => this.onInterstitialClose?.());
-    InterstitialAd.addAdFailedToDisplayEventListener(() => this.onInterstitialClose?.());
+    InterstitialAd.addAdDisplayedEventListener(() => this.onInterstitialStart?.());
+    InterstitialAd.addAdHiddenEventListener(() => this.onInterstitialClose?.(true));
+    InterstitialAd.addAdFailedToDisplayEventListener(() => this.onInterstitialClose?.(false));
     InterstitialAd.addAdRevenuePaidListener((info: AdInfo) => logRevenue('Interstitial', info));
 
     RewardedAd.loadAd(this.rewardedId);
@@ -158,15 +160,20 @@ class MaxProvider implements AdsProvider {
       RewardedAd.showAd(this.rewardedId, p);
     });
   }
-  showInterstitial(p: Placement) {
-    return new Promise<void>((resolve) => {
-      if (!this.interstitialLoaded) return resolve();
-      this.onInterstitialClose = () => {
+  interstitialReady() {
+    return this.interstitialLoaded;
+  }
+  showInterstitial(p: Placement, onStart: () => void) {
+    return new Promise<boolean>((resolve) => {
+      if (!this.interstitialLoaded) return resolve(false);
+      this.onInterstitialStart = onStart;
+      this.onInterstitialClose = (shown) => {
+        this.onInterstitialStart = null;
         this.onInterstitialClose = null;
         this.interstitialLoaded = false;
         InterstitialAd.loadAd(this.interstitialId);
         void restoreAudioSession();
-        resolve();
+        resolve(shown);
       };
       InterstitialAd.showAd(this.interstitialId, p);
     });

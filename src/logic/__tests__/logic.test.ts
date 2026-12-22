@@ -3,7 +3,7 @@ import { LEVELS, TIER_MIX } from '../../config/levels';
 import { itemById, pool } from '../../data/gameData';
 import { cardKey } from '../atlas';
 import { claimLogin, dailyQuestions, ensureMissions, progressMissions } from '../daily';
-import { interstitialAllowed, noteRoundForAds, buy } from '../economy';
+import { interstitialAllowed, noteInterstitial, noteRoundForAds, buy } from '../economy';
 import { chapterLock, currentLevel, heartsNow, isLevelOpen, loseHeart } from '../journey';
 import { buildRound, optionsFor, pickItems, tierCounts } from '../picker';
 import { addXp, totalXpTo } from '../progression';
@@ -271,6 +271,21 @@ describe('journey, hearts, ads, saves', () => {
     expect(interstitialAllowed(s, T0, { firstSession: false, afterRewarded: false })).toBe(true);
     s = { ...s, ads: { ...s.ads, lastInterstitialAt: T0 - 30000 } };
     expect(interstitialAllowed(s, T0, { firstSession: false, afterRewarded: false })).toBe(false);
+  });
+  test('interstitials: a break without a ready ad stays open for the next round, a shown ad starts the pacing again', () => {
+    const opts = { firstSession: false, afterRewarded: false };
+    let s: SaveState = { ...newSave(T0), totalRounds: 5 };
+    for (let i = 0; i < 3; i++) s = noteRoundForAds(s);
+    expect(interstitialAllowed(s, T0, opts)).toBe(true);
+    s = noteRoundForAds(s); // no ad was ready, so noteInterstitial was not called
+    expect(interstitialAllowed(s, T0 + 30000, opts)).toBe(true);
+    s = noteInterstitial(s, T0 + 30000);
+    for (let i = 0; i < 2; i++) s = noteRoundForAds(s);
+    expect(interstitialAllowed(s, T0 + 200000, opts)).toBe(false);
+    s = noteRoundForAds(s);
+    expect(interstitialAllowed(s, T0 + 30000 + 89000, opts)).toBe(false);
+    expect(interstitialAllowed(s, T0 + 30000 + 90000, opts)).toBe(true);
+    expect(interstitialAllowed({ ...s, ads: { ...s.ads, removed: true } }, T0 + 200000, opts)).toBe(false);
   });
   test('streak freeze: max 2', () => {
     let s = { ...newSave(T0), coins: 5000 };

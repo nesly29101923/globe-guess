@@ -9,7 +9,9 @@ export interface AdsProvider {
   init(opts: { personalised: boolean; childDirected: false }): Promise<void>;
   rewardedReady(): boolean;
   showRewarded(p: Placement): Promise<boolean>;
-  showInterstitial(p: Placement): Promise<void>;
+  interstitialReady(): boolean;
+  /** Calls onStart when the ad is really on screen; resolves true when it was shown, false when it was not. */
+  showInterstitial(p: Placement, onStart: () => void): Promise<boolean>;
 }
 
 type Listener = (req: { kind: 'rewarded' | 'interstitial'; placement: Placement; done: (watched: boolean) => void } | null) => void;
@@ -40,10 +42,14 @@ class FakeAds implements AdsProvider {
       listener({ kind: 'rewarded', placement, done: (w) => { listener?.(null); resolve(w); } });
     });
   }
-  showInterstitial(placement: Placement) {
-    return new Promise<void>((resolve) => {
-      if (!listener) return resolve();
-      listener({ kind: 'interstitial', placement, done: () => { listener?.(null); resolve(); } });
+  interstitialReady() {
+    return fakeFill;
+  }
+  showInterstitial(placement: Placement, onStart: () => void) {
+    return new Promise<boolean>((resolve) => {
+      onStart();
+      if (!listener) return resolve(true);
+      listener({ kind: 'interstitial', placement, done: () => { listener?.(null); resolve(true); } });
     });
   }
 }
@@ -63,9 +69,9 @@ export const ads = {
     if (ok) analytics.log('ad_completed', { placement, type: 'rewarded' });
     return ok;
   },
+  interstitialReady: () => provider.interstitialReady(),
   async interstitial(placement: Placement): Promise<void> {
-    analytics.log('ad_started', { placement, type: 'interstitial' });
-    await provider.showInterstitial(placement);
-    analytics.log('ad_completed', { placement, type: 'interstitial' });
+    const shown = await provider.showInterstitial(placement, () => analytics.log('ad_started', { placement, type: 'interstitial' }));
+    if (shown) analytics.log('ad_completed', { placement, type: 'interstitial' });
   },
 };
