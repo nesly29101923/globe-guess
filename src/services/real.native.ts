@@ -7,14 +7,18 @@ import {
   fetchProducts,
   finishTransaction,
   getAvailablePurchases,
+  getReceiptDataIOS,
   initConnection,
   purchaseErrorListener,
   purchaseUpdatedListener,
   requestPurchase,
   type Purchase,
+  type PurchaseAndroid,
+  type PurchaseIOS,
   type ExpoPurchaseError,
   type PurchaseError,
 } from 'expo-iap';
+import { createMMKV } from 'react-native-mmkv';
 import { getTrackingPermissionsAsync, PermissionStatus } from 'expo-tracking-transparency';
 import Tenjin from 'react-native-tenjin';
 import { tcfGdprApplies } from '../../modules/consent-record';
@@ -24,6 +28,7 @@ import { restoreAudioSession } from '../feedback/sfx';
 import { grantProduct } from '../logic/economy';
 import { useGame } from '../store/store';
 import { setAdsProvider, type AdsProvider, type Placement } from './ads';
+import { purchaseKey, shouldReport, tenjinImpression, whenReady } from './attribution';
 import { analytics, setAnalyticsProvider, type AnalyticsProvider, type EventName, type Params } from './analytics';
 import { setPurchasesProvider, type PurchaseResult, type PurchasesProvider } from './purchases';
 
@@ -32,6 +37,7 @@ const ios = Platform.OS === 'ios';
 let maxConfig: Configuration | null = null;
 
 let tenjinStarted = false;
+const tenjin = whenReady(); // purchases and ad revenue wait here until connect() has run
 /** Tenjin install attribution, once per app launch. optInOutUsingCMP only where the consent form left an IAB TCF
  *  record saying GDPR applies; everyone else stays opted in. */
 function startTenjin() {
@@ -43,6 +49,7 @@ function startTenjin() {
     if (tcfGdprApplies() === 1) Tenjin.optInOutUsingCMP();
     if (!ios) Tenjin.setAppStore('googleplay');
     Tenjin.connect();
+    tenjin.open();
   } catch {
     /* no Tenjin native module in this build: attribution stays off */
   }
@@ -63,8 +70,9 @@ export async function startAttribution(consentRegion: boolean) {
   startTenjin();
 }
 
-/** Ad revenue per impression, as Firebase's standard ad_impression event. */
+/** Ad revenue per impression: to Tenjin, and as Firebase's standard ad_impression event. */
 function logRevenue(format: 'Rewarded' | 'Interstitial', info: AdInfo) {
+  tenjin.send(() => Tenjin.eventAdImpressionAppLovin(tenjinImpression(info, maxConfig?.countryCode)));
   analytics.log('ad_impression', {
     ad_platform: 'AppLovin',
     ad_source: info.networkName,
@@ -209,6 +217,32 @@ class FirebaseAnalyticsProvider implements AnalyticsProvider {
 
 const isConsumable = (productId: string) => PRODUCTS.find((p) => p.id === productId)?.kind !== 'remove_ads';
 
+const REPORTED = 'reported_purchases';
+let reportedStore: ReturnType<typeof createMMKV> | null = null;
+/** Remembers which purchases Tenjin was told about: the stores deliver an unfinished one again. False = already told,
+ *  or not one to tell. Marked before sending, so a purchase can be missed but never counted twice. */
+function claimReport(purchase: Purchase): boolean {
+  reportedStore ??= createMMKV({ id: 'attribution' });
+  const reported = (reportedStore.getString(REPORTED) ?? '').split('\n').filter(Boolean);
+  if (!shouldReport(purchase, ios, reported, Date.now())) return false;
+  reportedStore.set(REPORTED, [...reported, purchaseKey(purchase, ios)!].slice(-100).join('\n'));
+  return true;
+}
+
+/** Apple's receipt, which StoreKit may write a moment after the purchase. Never asks for the Apple password (so no
+ *  requestReceiptRefreshIOS). '' when it does not come within about 2 s. */
+async function appReceipt(): Promise<string> {
+  for (let i = 0; i < 4; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 600));
+    const receipt = await Promise.race([
+      getReceiptDataIOS().catch(() => ''),
+      new Promise<string>((r) => setTimeout(() => r(''), 600)),
+    ]);
+    if (receipt) return receipt;
+  }
+  return '';
+}
+
 /** Google Play Billing and StoreKit directly (expo-iap). Same product IDs on both stores (src/config/cosmetics.ts). */
 class StorePurchases implements PurchasesProvider {
   private ready: Promise<boolean> | null = null;
@@ -254,7 +288,44 @@ class StorePurchases implements PurchasesProvider {
     return true;
   }
 
+  /** Tells Tenjin about a paid purchase, once, with what it needs to check it with the store. */
+  private async report(purchase: Purchase, receipt: string) {
+    const { productId } = purchase;
+    const sold = await this.priceOf(productId);
+    if (!sold) return;
+    if (ios) {
+      const { transactionId } = purchase as PurchaseIOS;
+      if (receipt) tenjin.send(() => Tenjin.transactionWithReceipt(productId, sold.currency, 1, sold.price, transactionId, receipt));
+      return;
+    }
+    const { dataAndroid, signatureAndroid } = purchase as PurchaseAndroid;
+    if (dataAndroid && signatureAndroid) {
+      tenjin.send(() => Tenjin.transactionWithDataSignature(productId, sold.currency, 1, sold.price, dataAndroid, signatureAndroid));
+    }
+  }
+
+  /** What the store charges this player, in their currency; the dollar price when the store does not answer. */
+  private async priceOf(productId: string): Promise<{ price: number; currency: string } | null> {
+    try {
+      const p = (await fetchProducts({ skus: [productId], type: 'in-app' }))?.find((x) => x.id === productId);
+      if (p?.price && p.currency) return { price: p.price, currency: p.currency };
+    } catch {
+      /* the dollar price below */
+    }
+    const usd = PRODUCTS.find((p) => p.id === productId)?.usd;
+    return usd ? { price: usd, currency: 'USD' } : null;
+  }
+
   private async finish(purchase: Purchase) {
+    try {
+      if (claimReport(purchase)) {
+        // Apple drops coin packs from the receipt once they are finished: read it first
+        const receipt = ios ? await appReceipt() : '';
+        void this.report(purchase, receipt).catch(() => {});
+      }
+    } catch {
+      /* attribution never holds up a purchase */
+    }
     try {
       await finishTransaction({ purchase, isConsumable: isConsumable(purchase.productId) });
     } catch {
