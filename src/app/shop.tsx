@@ -119,6 +119,7 @@ export default function ShopScreen() {
     setBusy(p.id);
     const r = await purchases.buy(p.id);
     setBusy(null);
+    if (r.pending) return flash(t('purchase_pending'));
     if (!r.ok) return;
     update((s) => grantProduct(s, p.id, useGame.getState().now()));
     play('chest');

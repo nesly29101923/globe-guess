@@ -322,6 +322,7 @@ const en = {
   bonus: '+{n}%',
   restore: 'Restore purchases',
   purchase_done: 'Thank you!',
+  purchase_pending: 'Yours once the payment is confirmed',
   theme_classic: 'Classic',
   theme_mint: 'Mint',
   theme_sunset: 'Sunset',

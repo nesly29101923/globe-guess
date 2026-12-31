@@ -1,5 +1,5 @@
 // Real SDKs behind the service interfaces. Installed only when keys exist (src/config/keys.ts).
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { getAnalytics, logEvent, setUserProperty } from '@react-native-firebase/analytics';
 import AppLovinMAX, { ConsentFlowUserGeography, InterstitialAd, RewardedAd, type AdInfo, type Configuration } from 'react-native-applovin-max';
 import {
@@ -217,6 +217,19 @@ class FirebaseAnalyticsProvider implements AnalyticsProvider {
 
 const isConsumable = (productId: string) => PRODUCTS.find((p) => p.id === productId)?.kind !== 'remove_ads';
 
+const GRANTED = 'granted_purchases';
+let grantedStore: ReturnType<typeof createMMKV> | null = null;
+/** True the first time a purchase is seen: its item is given once, however often the store delivers it. */
+function claimGrant(purchase: Purchase): boolean {
+  const key = purchaseKey(purchase, ios);
+  if (!key) return true;
+  grantedStore ??= createMMKV({ id: 'purchases' });
+  const granted = (grantedStore.getString(GRANTED) ?? '').split('\n').filter(Boolean);
+  if (granted.includes(key)) return false;
+  grantedStore.set(GRANTED, [...granted, key].slice(-100).join('\n'));
+  return true;
+}
+
 const REPORTED = 'reported_purchases';
 let reportedStore: ReturnType<typeof createMMKV> | null = null;
 /** Remembers which purchases Tenjin was told about: the stores deliver an unfinished one again. False = already told,
@@ -264,19 +277,7 @@ class StorePurchases implements PurchasesProvider {
       this.ready = null; // store not reachable now: try again on the next call
       return false;
     }
-    purchaseUpdatedListener((purchase: Purchase) => {
-      const resolve = this.pending.get(purchase.productId);
-      if (resolve) {
-        // the shop grants from buy()'s result; finish once that has run, so a crash before it redelivers the purchase
-        this.pending.delete(purchase.productId);
-        resolve({ ok: true, productId: purchase.productId });
-        setTimeout(() => void this.finish(purchase), 0);
-        return;
-      }
-      // a purchase that finished while the game was closed (or interrupted): grant it now, then finish it
-      useGame.getState().update((s) => grantProduct(s, purchase.productId, useGame.getState().now()));
-      void this.finish(purchase);
-    });
+    purchaseUpdatedListener((purchase: Purchase) => this.receive(purchase));
     purchaseErrorListener((error: ExpoPurchaseError) => {
       const cancelled = error.code === ErrorCode.UserCancelled;
       const ids = error.productId ? [error.productId] : [...this.pending.keys()];
@@ -285,7 +286,44 @@ class StorePurchases implements PurchasesProvider {
         this.pending.delete(id);
       }
     });
+    if (!ios) {
+      void this.recover();
+      AppState.addEventListener('change', (state) => {
+        if (state === 'active') void this.recover();
+      });
+    }
     return true;
+  }
+
+  private receive(purchase: Purchase) {
+    const resolve = this.pending.get(purchase.productId);
+    this.pending.delete(purchase.productId);
+    if (purchase.purchaseState === 'pending') {
+      // not paid yet (cash at a shop, a slow bank): nothing is given or finished until the store says it is paid
+      resolve?.({ ok: false, productId: purchase.productId, pending: true });
+      return;
+    }
+    const first = claimGrant(purchase);
+    if (resolve) {
+      // the shop grants from buy()'s result; Remove Ads may come back as already owned, and giving it again is harmless
+      resolve({ ok: first || !isConsumable(purchase.productId), productId: purchase.productId });
+    } else if (first) {
+      // a purchase that was paid while the game was closed (or interrupted): grant it now, then finish it
+      useGame.getState().update((s) => grantProduct(s, purchase.productId, useGame.getState().now()));
+    }
+    setTimeout(() => void this.finish(purchase), 0);
+  }
+
+  /** Google Play does not deliver a purchase again by itself when its payment came through while the game was closed:
+   *  look for paid ones that were never finished (Google refunds those after three days). */
+  private async recover() {
+    try {
+      for (const p of (await getAvailablePurchases()) ?? []) {
+        if (p.purchaseState === 'purchased' && (p as PurchaseAndroid).isAcknowledgedAndroid === false) this.receive(p);
+      }
+    } catch {
+      /* the next app open looks again */
+    }
   }
 
   /** Tells Tenjin about a paid purchase, once, with what it needs to check it with the store. */

@@ -2,7 +2,7 @@
 import { PRODUCTS, type Product } from '../config/cosmetics';
 import { analytics } from './analytics';
 
-export type PurchaseResult = { ok: boolean; productId: string; cancelled?: boolean };
+export type PurchaseResult = { ok: boolean; productId: string; cancelled?: boolean; pending?: boolean }; // pending: the store waits for the payment
 
 export interface PurchasesProvider {
   init(): Promise<void>;
