@@ -1,4 +1,4 @@
-// Sounds: preloaded once, played instantly. Respects the sound setting.
+// Sounds: preloaded once after the menu shows, played instantly. Respects the sound setting.
 import { AppState } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { onOtherAudioChange, otherAudioPlaying } from '../../modules/other-audio';
@@ -45,6 +45,7 @@ const POOL: Partial<Record<Sfx, number>> = { coin_0: 3, coin_1: 3, coin_2: 3, co
 
 const players: Partial<Record<Sfx, AudioPlayer[]>> = {};
 const cursor: Partial<Record<Sfx, number>> = {};
+let started = false;
 let loaded = false;
 
 /**
@@ -59,9 +60,10 @@ export async function restoreAudioSession() {
   }
 }
 
-export async function preloadSounds() {
-  if (loaded) return;
-  loaded = true;
+/** At launch: the audio session and the checks for other apps' music. Makes no sound players. */
+export async function startAudio() {
+  if (started) return;
+  started = true;
   await restoreAudioSession();
   // While another app plays music, our menu music stays off and comes back when theirs stops.
   otherAudio = otherAudioPlaying();
@@ -75,19 +77,39 @@ export async function preloadSounds() {
     otherAudio = otherAudioPlaying();
     setMenuMusic(musicWanted);
   });
-  for (const k of Object.keys(SOURCES) as Sfx[]) {
-    const n = POOL[k] ?? 1;
-    players[k] = [];
-    for (let i = 0; i < n; i++) {
+}
+
+/** Needed first: the menu's taps, then the round's sounds, then everything else. */
+const FIRST: Sfx[] = [
+  'tap', 'pop', 'tick', 'tock',
+  'correct_0', 'correct_1', 'correct_2', 'correct_3', 'correct_4', 'correct_5', 'correct_6', 'correct_7',
+  'wrong', 'timeout', 'whoosh',
+];
+const BATCH = 3;
+const BATCH_PAUSE_MS = 50;
+
+/**
+ * Makes the sound players once the menu is on screen, a few at a time. On Android each one also opens a media session
+ * on the main thread; all 48 in one go behind the splash froze slow phones at launch.
+ */
+export function preloadSounds() {
+  if (loaded) return;
+  loaded = true;
+  const order = [...new Set([...FIRST, ...(Object.keys(SOURCES) as Sfx[])])];
+  const queue = order.flatMap((k) => Array<Sfx>(POOL[k] ?? 1).fill(k));
+  const next = () => {
+    for (const k of queue.splice(0, BATCH)) {
       try {
         const p = createAudioPlayer(SOURCES[k]);
         p.volume = VOLUME[k] ?? 0.8;
-        players[k]!.push(p);
+        (players[k] ??= []).push(p);
       } catch {
         /* a missing sound never breaks the game */
       }
     }
-  }
+    if (queue.length) setTimeout(next, BATCH_PAUSE_MS);
+  };
+  next();
 }
 
 export function play(k: Sfx) {

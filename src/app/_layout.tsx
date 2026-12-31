@@ -7,7 +7,7 @@ import { AppState, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { FxLayer } from '../components/fx';
-import { preloadSounds } from '../feedback/sfx';
+import { preloadSounds, startAudio } from '../feedback/sfx';
 import { maybeAskConsent, needsConsentMessage } from '../game/consent';
 import { AdHost, PromptHost } from '../game/hosts';
 import { refreshNotifications } from '../game/notify';
@@ -44,7 +44,7 @@ export default function RootLayout() {
     installRealProviders();
     void startAttribution(needsConsentMessage()); // Tenjin at every app open, not after the ads SDK
     useGame.getState().init();
-    preloadSounds();
+    void startAudio();
     remoteConfig.refresh();
     purchases.init();
     const g = useGame.getState();
@@ -65,7 +65,10 @@ export default function RootLayout() {
     if ((fontsLoaded || fontError) && ready) {
       SplashScreen.hideAsync()
         .catch(() => {})
-        .finally(() => setTimeout(startAdsOnce, 300)); // a moment after the first frame of the menu
+        .finally(() => {
+          preloadSounds(); // not behind the splash: it held the first frame back
+          setTimeout(startAdsOnce, 300); // a moment after the first frame of the menu
+        });
       warmAllIdle(); // map shapes parse in the background, a few ms at a time
     }
   }, [fontsLoaded, fontError, ready]);
